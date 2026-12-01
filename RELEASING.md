@@ -328,6 +328,14 @@ C3's `aelix update --models`, which fetched the hosted catalog. All 236 checks
 passed on both legs in both runs: no step lost data and none crashed. The
 letters and numbers below are its step ids.
 
+**Since #934 (ADR-0322)** the install line builds each release in a version
+directory of its own (`%LOCALAPPDATA%\aelix\versions`,
+`${XDG_DATA_HOME:-~/.local/share}/aelix/versions`) and switches to it while
+sessions of the previous release keep running; the CI e2e jobs run that upgrade
+from an install made by the line before #934 with a session open, on Windows (both
+shells), ubuntu and macOS. The 0.1.0 results below predate it: their install-line
+routes rebuilt one tool environment in place.
+
 **Upgrade, 0.1.0b2 → 0.1.0.**
 
 | Route | Result |
@@ -411,7 +419,8 @@ replace this section's results with what that run measured. The harness #383
 used is not in this repository, so the procedure is:
 
 1. Keep every run inside a scratch `HOME`, `UV_TOOL_DIR`, `UV_TOOL_BIN_DIR` and
-   `TMPDIR`, with a stub model on 127.0.0.1 named in `models.json` and every
+   `TMPDIR` (and, since #934, the versions directory: `XDG_DATA_HOME` or the
+   scratch `HOME`'s `.local/share` on POSIX, `LOCALAPPDATA` on Windows), with a stub model on 127.0.0.1 named in `models.json` and every
    aelix run `--offline` except a catalog refresh you mean to test. On macOS
    that does not cover the session-lock locators, which go to the account's real
    `~/Library/Caches` whatever `HOME` says (Z above), nor install.sh's temporary
@@ -428,9 +437,11 @@ used is not in this repository, so the procedure is:
    continue the candidate's sessions, open them in the TUI, and compare each
    file under the agent directory with step 3's copy, byte for byte: whole for
    configuration, up to beta.2's own turn for a session.
-5. Install the candidate again and reopen everything. Separately, run
-   `uv tool upgrade` over a PyPI install and over an install-line install, and
-   take a fresh candidate install down and up.
+5. Install the candidate again and reopen everything, once with a session of the
+   previous release still open (#934): it must keep answering, and its version
+   must stay until it closes. Separately, run `uv tool upgrade` over a PyPI install
+   and over an install-line install, and take a fresh candidate install down and
+   up.
 
 ---
 

@@ -458,25 +458,40 @@ def test_the_install_is_install_sh_step_5_with_the_candidate_in_place_of_the_rel
     whose ``"$@"`` takes the ``--with-requirements`` of the extensions an existing
     environment holds. A machine with no aelix yet - the candidate's runner - has
     nothing to carry, and Step 5 then calls it with no argument, so the command it
-    runs there is the body with ``"$@"`` empty: what the smoke runs."""
+    runs there is the body with ``"$@"`` empty: what the smoke runs.
+
+    Since #934 (ADR-0322) the call is prefixed with ``UV_TOOL_DIR``,
+    ``UV_TOOL_BIN_DIR`` and ``PATH``: where uv builds the new version and puts its
+    launcher, and that launcher directory on PATH for the one call (uv warns when
+    its bin directory is not on PATH). They say WHERE, not what resolves, and the
+    smoke sets its own scratch ``UV_TOOL_DIR`` / ``UV_TOOL_BIN_DIR`` ("Scratch
+    locations"), so they are not flags it must copy. Another variable on that
+    prefix could change what uv installs, as a flag does, so the prefix must stay
+    exactly those three."""
 
     installer = _installer_text("install.sh")
     m = re.search(
-        r'^install_aelix\(\) \{\n  (uv tool install [^\n]*"\$target") "\$@"\n\}$',
+        r'^install_aelix\(\) \{\n  ((?:[A-Z_]+="[^"\n]*" )+)\\\n'
+        r'    (uv tool install [^\n]*"\$target") "\$@"\n\}$',
         installer,
         re.MULTILINE,
     )
-    assert m, 'install.sh Step 5 no longer runs `uv tool install ... "$target" "$@"`'
+    assert m, 'install.sh Step 5 no longer runs `<where> uv tool install ... "$target" "$@"`'
+    assert m[1].split() == [
+        'UV_TOOL_DIR="$new_root"',
+        'UV_TOOL_BIN_DIR="$new_root/bin"',
+        'PATH="$new_root/bin:$PATH"',
+    ], m[1]
     # Nothing to carry: the one call, with no argument.
     assert re.search(
-        r'^if \[ -z "\$carried" \]; then\n  install_aelix \|\| die "\$install_failed"$',
+        r'^if \[ -z "\$carried" \]; then\n  install_aelix \|\| die_install$',
         installer,
         re.MULTILINE,
     ), "install.sh Step 5 no longer installs with no carried requirement when there are none"
     assert 'target="aelix[$AELIX_EXTRAS]==$version"' in installer
     assert re.search(r'^AELIX_EXTRAS="\$\{AELIX_EXTRAS-tui\}"\s*$', installer, re.MULTILINE)
     want = (
-        m[1]
+        m[2]
         .replace('"$tmp"', '"$DIST"')
         .replace('"$AELIX_PYTHON"', '"$PYTHON_REQUEST"')
         .replace('"$target"', '"aelix[tui]==$VERSION"')

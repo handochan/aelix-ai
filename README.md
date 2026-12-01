@@ -77,7 +77,12 @@ makes the obvious spelling wrong on both platforms — `VAR=x curl … | sh` set
 for `curl` alone, and from a PowerShell prompt `powershell -c "$env:VAR=…"` is
 expanded by the outer shell before the child sees it (measured on pwsh 7.6). The
 [getting-started guide](docs/guides/getting-started.md#windows) gives the form
-that works on each. Re-run the same line to upgrade; it carries over the
+that works on each. Re-run the same line to upgrade, even while aelix runs: each
+release is installed beside the one that runs and switched to once it starts (on
+Windows, coming from an install made before #934, once that install's open sessions
+close), and open sessions keep their version until you restart them (#934,
+[ADR-0322](docs/decisions/0322-the-install-line-installs-beside-the-running-aelix-and-switches.md)).
+It carries over the
 extensions you installed with `aelix extension install`, and names each one it
 cannot carry: one whose files, entry points or dependencies come out different,
 with the command that reinstalls it; one whose source is gone, with why there is
@@ -95,7 +100,8 @@ From `v0.1.0` aelix supports Python 3.14 (#278): its OpenAI SDK floor is
 the first release that runs there, and CI tests 3.14 on Ubuntu and Windows. The
 install line stays the recommended path, since it is the one that checks
 `SHA256SUMS`.
-`uv tool uninstall aelix` removes it.
+To remove it, the getting-started guide's *Upgrading and uninstalling* gives the
+commands; `uv tool uninstall aelix` no longer does it (ADR-0322).
 
 > [PyPI publishes `0.1.1`](https://pypi.org/project/aelix/0.1.1/#files), a final release,
 > so `uv tool install 'aelix[tui]'` and `pipx install aelix` resolve it with no pre-release

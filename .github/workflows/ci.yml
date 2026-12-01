@@ -222,8 +222,9 @@ jobs:
     name: install.ps1 e2e (${{ matrix.shell }})
     runs-on: windows-latest
     # #279: every job in this file is bounded (#429's lesson, which bounded only
-    # the test job). 24 green runs before this line measured 0.9-1.6 min.
-    timeout-minutes: 15
+    # the test job). 24 green runs before this line measured 0.9-1.6 min; #934
+    # added five installs, two sessions and a waiter.
+    timeout-minutes: 25
     # The documented one-liner spells `powershell`, i.e. Windows PowerShell 5.1
     # — the host whose default SecurityProtocol can still be TLS 1.0 and whose
     # Invoke-WebRequest wants the IE engine, which is why install.ps1 Step 0's
@@ -385,6 +386,191 @@ jobs:
           E2E_EXPECT_TAG: v0.1.0-beta.2
         run: '& ./.github/scripts/assert-install-ps1.ps1'
 
+      # #934 (ADR-0322): the install line has to work while aelix runs, and the
+      # session that runs has to keep working. An install made by the line
+      # before #934 (uv's own tool directory, pinned to that commit) comes
+      # first, since every install a user has is one; a session of it holds its
+      # files the way the TUI does (RPC mode loads the same .pyd files, #934's
+      # table). The new install then waits beside it until the session closes
+      # and a detached waiter makes the switch; then a second upgrade switches
+      # the junction while a session of the new layout runs, and that session
+      # must still run from its own version (T5: uv's trampoline resolves the
+      # junction, so its python.exe is under that version's directory, not under
+      # uv's tool path).
+      - name: "Upgrade while running: an install made before #934 (v0.1.0)"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PRE_934: b7859fbc435aab71405cb98ac46942fa57cf469b
+        run: |
+          $toolLink = Join-Path (& uv tool dir | Out-String).Trim() 'aelix'
+          $launcher = Join-Path (& uv tool dir --bin | Out-String).Trim() 'aelix.exe'
+          $aelixData = Join-Path $env:LOCALAPPDATA 'aelix'
+          # The uninstall the guide gives, on the layout the passes above left: the
+          # junction (rmdir removes the link only), the launcher, the versions (#934
+          # review F7: run on the junction, not after `uv tool uninstall` had removed
+          # it). What `uv tool uninstall` does is printed by the job's last step.
+          if (-not ([IO.File]::GetAttributes($toolLink) -band [IO.FileAttributes]::ReparsePoint)) { Write-Host "::error::$toolLink is not a junction after the passes above"; exit 1 }
+          $versions = Join-Path $aelixData 'versions'
+          $before = @(Get-ChildItem -Force -LiteralPath $versions -Recurse).Count
+          & cmd /c rmdir "$toolLink"
+          if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $toolLink)) { Write-Host "::error::cmd /c rmdir left $toolLink"; exit 1 }
+          $after = @(Get-ChildItem -Force -LiteralPath $versions -Recurse).Count
+          Write-Host "rmdir on the junction: $versions held $before entries before and $after after"
+          if ($after -ne $before) { Write-Host "::error::rmdir on the junction changed what it led to"; exit 1 }
+          Remove-Item -LiteralPath $launcher -Force
+          Remove-Item -LiteralPath $aelixData -Recurse -Force
+          foreach ($p in @($toolLink, $launcher, $aelixData)) { if (Test-Path -LiteralPath $p) { Write-Host "::error::the guide's uninstall left $p"; exit 1 } }
+          if (Get-Command aelix -ErrorAction SilentlyContinue) { Write-Host "::error::aelix still starts after the guide's uninstall"; exit 1 }
+          $env:AELIX_VERSION = 'v0.1.0'
+          irm "https://raw.githubusercontent.com/handochan/aelix-ai/$env:PRE_934/install.ps1" | iex
+          $env:AELIX_VERSION = $null
+          if (([IO.File]::GetAttributes($toolLink) -band [IO.FileAttributes]::ReparsePoint) -or -not (Test-Path -LiteralPath (Join-Path $toolLink 'uv-receipt.toml'))) {
+            Write-Host "::error::the install line before #934 did not leave a real tool directory at $toolLink"
+            exit 1
+          }
+          $v = (& aelix --version | Out-String).Trim()
+          if ($v -ne '0.1.0') { Write-Host "::error::aelix --version printed '$v' after the pre-#934 install of v0.1.0"; exit 1 }
+
+      - name: "Upgrade while running: open a v0.1.0 session"
+        run: |
+          & python "$env:GITHUB_WORKSPACE\.github\scripts\e2e-session.py" start "$env:RUNNER_TEMP\session-1"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & python "$env:GITHUB_WORKSPACE\.github\scripts\e2e-session.py" where "$env:RUNNER_TEMP\session-1"
+
+      - name: "Upgrade (pass 4 - the install line while a v0.1.0 session runs)"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: Get-Content -Raw install.ps1 | Invoke-Expression
+
+      # The new version waits beside the open session: the launcher still starts
+      # v0.1.0, and $vroot\.pending names the version that takes over.
+      - name: Assert what the script promised (pass 4 - the switch waits for the session)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          E2E_EXPECT_TAG: v0.1.0
+          E2E_EXPECT_PENDING: "1"
+        run: '& ./.github/scripts/assert-install-ps1.ps1'
+
+      - name: "Upgrade while running: the v0.1.0 session still answers"
+        run: |
+          & python "$env:GITHUB_WORKSPACE\.github\scripts\e2e-session.py" ask "$env:RUNNER_TEMP\session-1"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: "Upgrade while running: close it; the waiter makes the switch"
+        run: |
+          & python "$env:GITHUB_WORKSPACE\.github\scripts\e2e-session.py" stop "$env:RUNNER_TEMP\session-1"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $toolLink = Join-Path (& uv tool dir | Out-String).Trim() 'aelix'
+          $vroot = Join-Path $env:LOCALAPPDATA 'aelix\versions'
+          # The waiter logs 'done' once it has switched and deleted what nothing runs from.
+          $done = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            $log = @(Get-Content -LiteralPath (Join-Path $vroot '.waiter.log') -ErrorAction SilentlyContinue)
+            if ($log -match ' done$') { $done = $true; break }
+            Start-Sleep -Seconds 2
+          }
+          $log | ForEach-Object { Write-Host "waiter| $_" }
+          if (-not $done) { Write-Host "::error::the waiter did not finish within 120 s of the session closing"; exit 1 }
+          if (-not ([IO.File]::GetAttributes($toolLink) -band [IO.FileAttributes]::ReparsePoint) -or (Test-Path -LiteralPath (Join-Path $vroot '.pending'))) {
+            Write-Host "::error::the waiter finished, but $toolLink is not a junction or a switch is still pending"; exit 1
+          }
+          $parked = @(Get-ChildItem -Force -LiteralPath (Split-Path -Parent (& uv tool dir | Out-String).Trim()) -Filter '.aelix-legacy-*' -ErrorAction SilentlyContinue)
+          if ($parked.Count -ne 0) { Write-Host "::error::the directory of the install before #934 was not deleted: $($parked.FullName)"; exit 1 }
+
+      - name: Assert what the script promised (pass 4 - after the session closed)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: '& ./.github/scripts/assert-install-ps1.ps1'
+
+      - name: "Upgrade while running: open a session of the new layout"
+        run: |
+          & python "$env:GITHUB_WORKSPACE\.github\scripts\e2e-session.py" start "$env:RUNNER_TEMP\session-2"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: "Upgrade (pass 5 - AELIX_VERSION=v0.1.0 while a session of the newest runs)"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          AELIX_VERSION: v0.1.0
+        run: Get-Content -Raw install.ps1 | Invoke-Expression
+
+      - name: Assert what the script promised (pass 5 - the junction switched under a session)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          E2E_EXPECT_TAG: v0.1.0
+        run: '& ./.github/scripts/assert-install-ps1.ps1'
+
+      # T5: the session runs from the real path of the version it started with
+      # (uv's trampoline resolves the junction; uv 0.13.10 bounce.rs), so the
+      # switch did not move it, and that version's directory is kept for it.
+      - name: "Upgrade while running: the session still answers, from its own version"
+        run: |
+          & python "$env:GITHUB_WORKSPACE\.github\scripts\e2e-session.py" ask "$env:RUNNER_TEMP\session-2"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $images = @(& python "$env:GITHUB_WORKSPACE\.github\scripts\e2e-session.py" where "$env:RUNNER_TEMP\session-2")
+          $images | ForEach-Object { Write-Host "session image: $_" }
+          $toolLink = Join-Path (& uv tool dir | Out-String).Trim() 'aelix'
+          $vroot = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'aelix\versions'))
+          $own = @($images | Where-Object { $_.StartsWith($vroot + '\', [StringComparison]::OrdinalIgnoreCase) -and $_ -like '*\aelix\Scripts\python.exe' })
+          $through = @($images | Where-Object { $_.StartsWith($toolLink + '\', [StringComparison]::OrdinalIgnoreCase) })
+          if ($own.Count -eq 0 -or $through.Count -ne 0) { Write-Host "::error::the session's python.exe is not under a version directory of $vroot (or runs through $toolLink)"; exit 1 }
+          $versionDir = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $own[0]))
+          $current = [string](@((Get-Item -LiteralPath $toolLink -Force).Target) | Select-Object -First 1)
+          if ($current -like "$versionDir*") { Write-Host "::error::the junction still points at the session's version $versionDir"; exit 1 }
+          if (-not (Test-Path -LiteralPath $versionDir)) { Write-Host "::error::$versionDir was deleted while its session runs"; exit 1 }
+          Set-Content -LiteralPath "$env:RUNNER_TEMP\session-2.version-dir" -Value $versionDir
+
+      - name: "Upgrade while running: close it; the next install deletes its version"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          & python "$env:GITHUB_WORKSPACE\.github\scripts\e2e-session.py" stop "$env:RUNNER_TEMP\session-2"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $env:AELIX_VERSION = 'v0.1.0'
+          Get-Content -Raw install.ps1 | Invoke-Expression
+          $env:AELIX_VERSION = $null
+          $versionDir = (Get-Content -LiteralPath "$env:RUNNER_TEMP\session-2.version-dir" | Out-String).Trim()
+          if (Test-Path -LiteralPath $versionDir) { Write-Host "::error::$versionDir is still there after its session closed and an install ran"; exit 1 }
+          $left = @(Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'aelix\versions') -Directory | Where-Object { -not $_.Name.StartsWith('.') })
+          Write-Host "version directories: $($left.Name -join ', ')"
+          if ($left.Count -ne 1) { Write-Host "::error::expected one version directory, found $($left.Count)"; exit 1 }
+
+      # T4: a failure after the new build started (an interpreter request no
+      # release can resolve: aelix needs 3.11 or newer) leaves the installed
+      # version running and nothing of the failed build behind. In a child
+      # process: the installer's `exit 1` would end this step's own shell.
+      - name: "Upgrade: a failed install keeps the installed version"
+        run: |
+          $before = (& aelix --version | Out-String).Trim()
+          $shell = (Get-Process -Id $PID).Path
+          $env:AELIX_VERSION = 'v0.1.0'
+          $env:AELIX_PYTHON = '>=3.9,<3.11'
+          & $shell -NoProfile -Command "Get-Content -Raw install.ps1 | Invoke-Expression"
+          $code = $LASTEXITCODE
+          $env:AELIX_VERSION = $null
+          $env:AELIX_PYTHON = $null
+          if ($code -eq 0) { Write-Host "::error::the install with AELIX_PYTHON='>=3.9,<3.11' exited 0"; exit 1 }
+          $after = (& aelix --version | Out-String).Trim()
+          if ($after -ne $before) { Write-Host "::error::aelix --version was '$before' and is '$after' after a failed install"; exit 1 }
+          $left = @(Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'aelix\versions') -Directory | Where-Object { -not $_.Name.StartsWith('.') })
+          if ($left.Count -ne 1) { Write-Host "::error::the failed install left a version directory: $($left.Name -join ', ')"; exit 1 }
+          if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'aelix\versions\.lock')) { Write-Host "::error::the failed install left its lock"; exit 1 }
+          Write-Host "a failed install (exit $code) left aelix $after and one version directory"
+
+      # What `uv tool uninstall aelix` does to this layout, for the guide and
+      # ADR-0322 M12: printed, not asserted (the job's last step, so nothing after
+      # it depends on what it leaves).
+      - name: "What uv tool uninstall does to the #934 layout (printed)"
+        run: |
+          $toolLink = Join-Path (& uv tool dir | Out-String).Trim() 'aelix'
+          $launcher = Join-Path (& uv tool dir --bin | Out-String).Trim() 'aelix.exe'
+          & uv tool uninstall aelix
+          Write-Host "uv tool uninstall exited $LASTEXITCODE; tool path exists=$(Test-Path -LiteralPath $toolLink) launcher exists=$(Test-Path -LiteralPath $launcher)"
+          Get-ChildItem -Force -LiteralPath (Join-Path $env:LOCALAPPDATA 'aelix\versions') -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  version dir: $($_.FullName) entries=$(@(Get-ChildItem -Force -LiteralPath $_.FullName -Recurse -ErrorAction SilentlyContinue).Count)" }
+          $ErrorActionPreference = 'Continue'
+          $out = (& $launcher --version 2>&1 | Out-String).Trim()
+          Write-Host "then aelix.exe --version: exit $LASTEXITCODE, output: $out"
+          exit 0
+
   # install.sh had no coverage that executes it (#279) - the line the README
   # leads with, and the one users actually run. Its only gate was the same
   # regex parity test, and #263's interpreter promise (the tool environment is
@@ -430,8 +616,9 @@ jobs:
     # Six installs plus up to three interpreter downloads (3.14 for the trap;
     # 3.13 and 3.11 where the runner has none in range). Bounded like every job
     # here (#429). The first five steps took about 40 s locally on a fresh uv
-    # cache with no interpreter download (macOS 26.6.2, 2026-10-14).
-    timeout-minutes: 20
+    # cache with no interpreter download (macOS 26.6.2, 2026-10-14). #934 added
+    # five installs and two sessions.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -521,6 +708,37 @@ jobs:
           E2E_EXPECT_UPGRADE_KEEPS: "1"
         run: sh "$GITHUB_WORKSPACE/.github/scripts/assert-install-sh.sh"
 
+      # #934 review F1: on macOS a framework-build Python (Homebrew's, which uv
+      # takes here: no managed interpreter is installed before the trap step
+      # below) re-spawns itself as Python.app, so a session's argv names no path
+      # under its version. The installer must still see it running (its initial
+      # environment's __PYVENV_LAUNCHER__, `ps -E`) and keep its version. The
+      # step fails, rather than passing vacuously, when the session is not on one.
+      - name: "Upgrade while running on a framework-build Python (macOS)"
+        if: runner.os == 'macOS'
+        working-directory: ${{ runner.temp }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 "$GITHUB_WORKSPACE/.github/scripts/e2e-session.py" start "$RUNNER_TEMP/session-fw"
+          argv="$(ps -ww -o args= -p "$(cat "$RUNNER_TEMP/session-fw/aelix.pid")")"
+          echo "session argv: $argv"
+          case "$argv" in
+            *Python.app/Contents/MacOS/Python*) ;;
+            *) echo "::error::the session does not run on a framework-build Python, so this step measures nothing: $argv"; exit 1 ;;
+          esac
+          version_dir="$(dirname "$(dirname "$(dirname "$(readlink "$(uv tool dir --bin)/aelix")")")")"
+          echo "the session's version: $version_dir"
+          curl -fsSL "file://$GITHUB_WORKSPACE/install.sh" | sh
+          python3 "$GITHUB_WORKSPACE/.github/scripts/e2e-session.py" ask "$RUNNER_TEMP/session-fw"
+          test -d "$version_dir/aelix/lib" || { echo "::error::$version_dir was deleted while its session runs"; exit 1; }
+          case "$(readlink "$(uv tool dir --bin)/aelix")" in
+            "$version_dir"/*) echo "::error::the launcher was not switched"; exit 1 ;;
+          esac
+          python3 "$GITHUB_WORKSPACE/.github/scripts/e2e-session.py" stop "$RUNNER_TEMP/session-fw"
+          curl -fsSL "file://$GITHUB_WORKSPACE/install.sh" | sh
+          if [ -e "$version_dir" ]; then echo "::error::$version_dir is still there after its session closed and an install ran"; exit 1; fi
+
       # Arm the #262 trap before the AELIX_PYTHON passes. Left to itself `uv
       # tool install` takes the newest interpreter it can find, and an empty
       # `--python ""` is ignored rather than refused, so the empty-AELIX_PYTHON
@@ -606,3 +824,156 @@ jobs:
           E2E_ARM: pass 6 - AELIX_VERSION=v0.1.0-beta.2 pinned
           E2E_EXPECT_TAG: v0.1.0-beta.2
         run: sh "$GITHUB_WORKSPACE/.github/scripts/assert-install-sh.sh"
+
+      # #934 (ADR-0322): the install line has to work while aelix runs, and the
+      # session that runs has to keep working. An install made by the line
+      # before #934 (uv's own tool directory; that commit's install.sh) comes
+      # first, since every install a user has is one. A session of it runs
+      # from that directory, so the upgrade switches the launcher and leaves
+      # the directory where it is; the next install, after the session closed,
+      # moves it out. Then a second upgrade switches under a session of the new
+      # layout, which must still run from its own version: its interpreter, in
+      # its argv, is under that version's directory, not under uv's tool path.
+      - name: "Upgrade while running: an install made before #934 (v0.1.0)"
+        working-directory: ${{ runner.temp }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PRE_934: b7859fbc435aab71405cb98ac46942fa57cf469b
+        run: |
+          tool_link="$(uv tool dir)/aelix"
+          launcher="$(uv tool dir --bin)/aelix"
+          data="${XDG_DATA_HOME:-$HOME/.local/share}/aelix"
+          # The uninstall the guide gives, on the layout the passes above left: the
+          # launcher and uv's tool path are symlinks (#934 review F7: run on links,
+          # not after `uv tool uninstall` had removed one). What `uv tool uninstall`
+          # does is printed by the job's last step.
+          test -L "$launcher" && test -L "$tool_link" && test -d "$data/versions" \
+            || { echo "::error::the passes above did not leave the #934 layout"; ls -ld "$launcher" "$tool_link" "$data/versions"; exit 1; }
+          rm -f "$(uv tool dir --bin)/aelix"
+          rm -rf "$(uv tool dir)/aelix" "${XDG_DATA_HOME:-$HOME/.local/share}/aelix"
+          for p in "$launcher" "$tool_link" "$data"; do
+            if [ -e "$p" ] || [ -L "$p" ]; then echo "::error::the guide's uninstall left $p"; exit 1; fi
+          done
+          hash -r
+          if command -v aelix; then echo "::error::aelix still starts after the guide's uninstall"; exit 1; fi
+          curl -fsSL "https://raw.githubusercontent.com/handochan/aelix-ai/$PRE_934/install.sh" | env AELIX_VERSION=v0.1.0 sh
+          test -d "$tool_link" && test ! -L "$tool_link"
+          test "$(aelix --version)" = 0.1.0
+
+      - name: "Upgrade while running: open a v0.1.0 session"
+        working-directory: ${{ runner.temp }}
+        run: |
+          python3 "$GITHUB_WORKSPACE/.github/scripts/e2e-session.py" start "$RUNNER_TEMP/session-1"
+          python3 "$GITHUB_WORKSPACE/.github/scripts/e2e-session.py" where "$RUNNER_TEMP/session-1"
+
+      - name: "Upgrade (pass 7 - the install line while a v0.1.0 session runs)"
+        working-directory: ${{ runner.temp }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: curl -fsSL "file://$GITHUB_WORKSPACE/install.sh" | sh
+
+      - name: Assert what the script promised (pass 7 - the install line while a v0.1.0 session runs)
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          E2E_ARM: pass 7 - the install line while a v0.1.0 session runs
+          E2E_EXPECT_LEGACY_HELD: "1"
+        run: sh "$GITHUB_WORKSPACE/.github/scripts/assert-install-sh.sh"
+
+      - name: "Upgrade while running: the v0.1.0 session still answers, from where it started"
+        working-directory: ${{ runner.temp }}
+        run: |
+          python3 "$GITHUB_WORKSPACE/.github/scripts/e2e-session.py" ask "$RUNNER_TEMP/session-1"
+          where="$(python3 "$GITHUB_WORKSPACE/.github/scripts/e2e-session.py" where "$RUNNER_TEMP/session-1")"
+          echo "session interpreter: $where"
+          case "$where" in
+            "$(uv tool dir)/aelix/"*) ;;
+            *) echo "::error::the v0.1.0 session runs '$where', not from $(uv tool dir)/aelix"; exit 1 ;;
+          esac
+
+      - name: "Upgrade while running: close it, open a session of the new version"
+        working-directory: ${{ runner.temp }}
+        run: |
+          python3 "$GITHUB_WORKSPACE/.github/scripts/e2e-session.py" stop "$RUNNER_TEMP/session-1"
+          python3 "$GITHUB_WORKSPACE/.github/scripts/e2e-session.py" start "$RUNNER_TEMP/session-2"
+          where="$(python3 "$GITHUB_WORKSPACE/.github/scripts/e2e-session.py" where "$RUNNER_TEMP/session-2")"
+          echo "session interpreter: $where"
+          vroot="${XDG_DATA_HOME:-$HOME/.local/share}/aelix/versions"
+          case "$where" in
+            "$vroot"/*/aelix/bin/*) dirname "$(dirname "$(dirname "$where")")" > "$RUNNER_TEMP/session-2.version-dir" ;;
+            *) echo "::error::the new session runs '$where', not from a version directory under $vroot"; exit 1 ;;
+          esac
+
+      - name: "Upgrade (pass 8 - AELIX_VERSION=v0.1.0 while a session of the newest runs)"
+        working-directory: ${{ runner.temp }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: AELIX_VERSION=v0.1.0 sh -c "$(curl -fsSL "file://$GITHUB_WORKSPACE/install.sh")"
+
+      - name: Assert what the script promised (pass 8 - AELIX_VERSION=v0.1.0 while a session of the newest runs)
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          E2E_ARM: pass 8 - AELIX_VERSION=v0.1.0 while a session of the newest runs
+          E2E_EXPECT_TAG: v0.1.0
+        run: sh "$GITHUB_WORKSPACE/.github/scripts/assert-install-sh.sh"
+
+      - name: "Upgrade while running: the session still answers, from its own version"
+        working-directory: ${{ runner.temp }}
+        run: |
+          python3 "$GITHUB_WORKSPACE/.github/scripts/e2e-session.py" ask "$RUNNER_TEMP/session-2"
+          version_dir="$(cat "$RUNNER_TEMP/session-2.version-dir")"
+          where="$(python3 "$GITHUB_WORKSPACE/.github/scripts/e2e-session.py" where "$RUNNER_TEMP/session-2")"
+          case "$where" in
+            "$version_dir"/aelix/bin/*) ;;
+            *) echo "::error::the session runs '$where' now, not from $version_dir"; exit 1 ;;
+          esac
+          test -d "$version_dir" || { echo "::error::$version_dir was deleted while its session runs"; exit 1; }
+          case "$(readlink "$(uv tool dir --bin)/aelix")" in
+            "$version_dir"/*) echo "::error::the launcher still points into $version_dir"; exit 1 ;;
+          esac
+          # The pre-#934 directory had no session any more, so pass 8 moved it out.
+          test -L "$(uv tool dir)/aelix" || { echo "::error::$(uv tool dir)/aelix is still not a symlink"; exit 1; }
+          if ls -d "$(dirname "$(uv tool dir)")"/.aelix-legacy-* 2>/dev/null; then echo "::error::the directory of the install before #934 was not deleted"; exit 1; fi
+
+      - name: "Upgrade while running: close it; the next install deletes its version"
+        working-directory: ${{ runner.temp }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 "$GITHUB_WORKSPACE/.github/scripts/e2e-session.py" stop "$RUNNER_TEMP/session-2"
+          AELIX_VERSION=v0.1.0 sh -c "$(curl -fsSL "file://$GITHUB_WORKSPACE/install.sh")"
+          version_dir="$(cat "$RUNNER_TEMP/session-2.version-dir")"
+          if [ -e "$version_dir" ]; then echo "::error::$version_dir is still there after its session closed and an install ran"; exit 1; fi
+          vroot="${XDG_DATA_HOME:-$HOME/.local/share}/aelix/versions"
+          find "$vroot" -mindepth 1 -maxdepth 1
+          test "$(find "$vroot" -mindepth 1 -maxdepth 1 ! -name '.*' | wc -l | tr -d ' ')" = 1
+
+      # T4: a failure after the new build started (an interpreter request no
+      # release can resolve: aelix needs 3.11 or newer) leaves the installed
+      # version running and nothing of the failed build behind.
+      - name: "Upgrade: a failed install keeps the installed version"
+        working-directory: ${{ runner.temp }}
+        run: |
+          before="$(aelix --version)"
+          if AELIX_VERSION=v0.1.0 AELIX_PYTHON='>=3.9,<3.11' sh -c "$(curl -fsSL "file://$GITHUB_WORKSPACE/install.sh")"; then
+            echo "::error::the install with AELIX_PYTHON='>=3.9,<3.11' exited 0"; exit 1
+          fi
+          test "$(aelix --version)" = "$before"
+          vroot="${XDG_DATA_HOME:-$HOME/.local/share}/aelix/versions"
+          test "$(find "$vroot" -mindepth 1 -maxdepth 1 ! -name '.*' | wc -l | tr -d ' ')" = 1 \
+            || { echo "::error::the failed install left a version directory: $(find "$vroot" -mindepth 1 -maxdepth 1)"; exit 1; }
+          test ! -e "$vroot/.lock" || { echo "::error::the failed install left its lock"; exit 1; }
+
+      # What `uv tool uninstall aelix` does to this layout, for the guide and
+      # ADR-0322 M12: printed, not asserted (the job's last step).
+      - name: "What uv tool uninstall does to the #934 layout (printed)"
+        working-directory: ${{ runner.temp }}
+        run: |
+          tool_link="$(uv tool dir)/aelix"
+          launcher="$(uv tool dir --bin)/aelix"
+          uv tool uninstall aelix || echo "uv tool uninstall exited $?"
+          ls -ld "$tool_link" "$launcher" "${XDG_DATA_HOME:-$HOME/.local/share}"/aelix/versions/* 2>&1 || true
+          for d in "${XDG_DATA_HOME:-$HOME/.local/share}"/aelix/versions/*; do echo "  $d: $(find "$d" | wc -l | tr -d ' ') entries"; done
+          out="$("$launcher" --version 2>&1)" && rc=0 || rc=$?
+          echo "then $launcher --version: exit $rc, output: $out"

@@ -162,10 +162,33 @@ def test_same_env_vars(sh: str, ps1: str, name: str) -> None:
 def test_no_extra_env_vars_in_ps1(ps1: str) -> None:
     """A knob only Windows honours is drift; add it to both or neither."""
 
+    # Not knobs: Windows' own profile paths (USERPROFILE for uv's bin,
+    # LOCALAPPDATA for the versions of #934, ADR-0322, the analogue of
+    # install.sh's XDG_DATA_HOME/HOME), and what the script SETS for one uv
+    # call and restores (UV_INSTALL_VERSION for the bootstrap; UV_TOOL_DIR and
+    # UV_TOOL_BIN_DIR for the build into a new version directory, install.sh's
+    # `UV_TOOL_DIR=... uv tool install`).
     found = {
         m for m in re.findall(r"\$env:([A-Z][A-Z0-9_]+)", ps1)
-    } - {"PATH", "USERPROFILE", "UV_INSTALL_VERSION"}
+    } - {"PATH", "USERPROFILE", "LOCALAPPDATA", "UV_INSTALL_VERSION", "UV_TOOL_DIR", "UV_TOOL_BIN_DIR"}
     assert found == set(_ENV_VARS), found
+
+
+def test_the_tool_dir_overrides_are_set_and_restored_never_read(ps1: str) -> None:
+    """#934: UV_TOOL_DIR and UV_TOOL_BIN_DIR point uv at the new version
+    directory for the build alone. A read of either would be a knob install.sh
+    does not have; one left set would send the user's next `uv tool` command
+    into aelix's version directory (``irm | iex`` runs in the user's session)."""
+
+    code = "\n".join(_code_lines(_lf(ps1)))
+    for var in ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR"):
+        uses = re.findall(rf"^.*\$env:{var}\b.*$", code, re.MULTILINE)
+        sets = [u.strip() for u in uses if re.match(rf"\s*\$env:{var} = ", u)]
+        reads = [u.strip() for u in uses if not re.match(rf"\s*\$env:{var} = ", u)]
+        assert len(sets) == 2, (var, sets)  # the build's value, and the restore
+        assert reads == ["$saved = @($env:UV_TOOL_DIR, $env:UV_TOOL_BIN_DIR, $env:PATH)"], (var, reads)
+    m = re.search(r"    function Install-Aelix \{\n.*?\n    \}\n", _lf(ps1), re.DOTALL)
+    assert m and "} finally {" in m.group(0), "Install-Aelix restores the variables in a finally"
 
 
 @pytest.mark.parametrize(

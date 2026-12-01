@@ -33,6 +33,15 @@
 > beta.2 is tagged. One person, one machine, one locale, plus a green CI leg.
 > The README's *Platform support* section is the canonical statement.
 
+> **Upgrade path (2026-11-30, #934, ADR-0322).** The install line used to stop
+> with `os error 5`/`32` when an aelix session was open, with the old aelix half
+> deleted. It now installs each release beside the running one and switches a
+> junction behind the launcher; the `install.ps1 e2e` jobs (Windows PowerShell 5.1
+> and pwsh 7) upgrade from an install of v0.1.0 made by the line before #934 while
+> a session of it runs, then under a session of the new layout (probe runs
+> 46445947643 and, on the installers after review round 2, 46515923138). Still CI only: no Windows desk has run it, and the first move from
+> an older install waits for that install's sessions to close.
+
 > **Extension CLI (2026-11-20, #806, #807, #814).** The shared installer now
 > supplies `--no-index` for offline path and Git installs without a configured
 > index, maps nonzero uninstall child statuses to exit `1`, and refuses an

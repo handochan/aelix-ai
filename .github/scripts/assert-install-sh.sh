@@ -31,6 +31,9 @@
 #                        carried it over - still discovered, and in the receipt.
 #   E2E_EXPECT_UPGRADE_KEEPS  with E2E_EXPECT_EXTENSION, also run `uv tool upgrade
 #                        aelix` and assert the extension is still there after it.
+#   E2E_EXPECT_LEGACY_HELD  set when a session of an install made before #934
+#                        ran during this pass: uv's tool path is then still that
+#                        install's real directory (ADR-0322), not a symlink.
 #   E2E_STATE_DIR        where the "an install ran since the last assert"
 #                        marker lives. Default $RUNNER_TEMP, else $TMPDIR, else /tmp.
 #   GH_TOKEN             for `gh api` (the expected version is resolved through
@@ -56,6 +59,7 @@ EXPECT_EXTRAS="${E2E_EXPECT_EXTRAS-tui}"
 EXPECT_PYTHON="${E2E_EXPECT_PYTHON:-}"
 EXPECT_EXTENSION="${E2E_EXPECT_EXTENSION:-}"
 EXPECT_UPGRADE_KEEPS="${E2E_EXPECT_UPGRADE_KEEPS:-}"
+EXPECT_LEGACY_HELD="${E2E_EXPECT_LEGACY_HELD:-}"
 STATE_DIR="${E2E_STATE_DIR:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}}"
 
 # Every failure names the pass and the post-condition, so a red run says which
@@ -83,7 +87,34 @@ done
 
 tool_dir="$(uv tool dir)" || fail 0 "'uv tool dir' failed."
 bin_dir="$(uv tool dir --bin)" || fail 0 "'uv tool dir --bin' failed."
-env_dir="$tool_dir/aelix"
+vroot="${XDG_DATA_HOME:-$HOME/.local/share}/aelix/versions"
+
+# -- (L) The layout #934 promises (ADR-0322) ----------------------------------
+# install.sh builds each release in a directory of its own under $vroot and
+# switches by pointing the launcher in uv's tool bin straight at that
+# environment's own script, so a session runs from the real path of its
+# version. uv's tool path is a symlink to the same environment; nothing runs
+# through it. The environment every check below reads is the one the launcher
+# runs, found from the launcher itself.
+[ -e "$bin_dir/aelix" ] || [ -L "$bin_dir/aelix" ] \
+  || fail 1 "no launcher at '$bin_dir/aelix' (uv tool bin = '$bin_dir'). install.sh Step 6 promises it lands in uv's tool bin."
+launcher_target="$(readlink "$bin_dir/aelix" 2>/dev/null)" \
+  || fail L "'$bin_dir/aelix' is not a symlink; install.sh points it into $vroot (#934)."
+case "$launcher_target" in
+  "$vroot"/*/aelix/bin/aelix) ;;
+  *) fail L "'$bin_dir/aelix' points at '$launcher_target', not into a version directory under '$vroot' (#934)." ;;
+esac
+env_dir="${launcher_target%/bin/aelix}"
+if [ -n "$EXPECT_LEGACY_HELD" ]; then
+  # A session of the install before #934 ran from uv's tool path during this
+  # pass, so install.sh left that directory where it is.
+  [ -d "$tool_dir/aelix" ] && [ ! -L "$tool_dir/aelix" ] \
+    || fail L "a session of the install before #934 ran during this pass, so '$tool_dir/aelix' should still be its directory; it is $(ls -ld "$tool_dir/aelix" 2>&1)."
+else
+  [ "$(readlink "$tool_dir/aelix" 2>/dev/null)" = "$env_dir" ] \
+    || fail L "uv's tool path '$tool_dir/aelix' is $(ls -ld "$tool_dir/aelix" 2>&1); install.sh makes it a symlink to '$env_dir' (#934)."
+fi
+ok "layout: $bin_dir/aelix -> $launcher_target"
 receipt="$env_dir/uv-receipt.toml"
 [ -f "$receipt" ] || fail 0 "no uv receipt at '$receipt'; uv has no record of an aelix tool install."
 
@@ -160,9 +191,11 @@ actual="$(aelix --version 2>&1)" || fail 2 "'aelix --version' exited non-zero. O
 [ "$actual" = "$expected" ] \
   || fail 2 "'aelix --version' printed '$actual'; SHA256SUMS for '$tag' named '$expected'."
 ok "aelix --version == $actual"
-# uv's own record of what it installed, as a second witness to the pin.
-uv tool list 2>/dev/null | grep -q "^aelix v$expected\$" \
-  || fail 2 "'uv tool list' does not report 'aelix v$expected': $(uv tool list 2>&1 | head -n 5)"
+# uv's own record of what it installed, as a second witness to the pin: the
+# receipt of the environment the launcher runs. Not `uv tool list`, which lists
+# no tool whose directory is a symlink (uv 0.11.19 and 0.13.10, ADR-0322).
+grep -o '{ name = "aelix",[^}]*}' "$receipt" | grep -q "specifier = \"==$expected\"" \
+  || fail 2 "the uv receipt '$receipt' does not pin aelix ==$expected: $(cat "$receipt")"
 
 # -- (3) The interpreter is the one the pass asked for ------------------------
 # install.sh Step 5 passes `--python "$AELIX_PYTHON"`, because `uv tool
