@@ -121,6 +121,46 @@ if ($resolved -ine $expectedPath) {
 }
 Write-Host "launcher: $expectedPath"
 
+# -- (L) The layout #934 promises (ADR-0322) ----------------------------------
+# install.ps1 builds each release in a directory of its own under
+# %LOCALAPPDATA%\aelix\versions and never rewrites the launcher above once it
+# exists (a running one cannot be replaced, WinError 32). The launcher starts
+# <uv tool dir>\aelix\Scripts\python.exe, and that path is a junction to the
+# version that runs. E2E_EXPECT_PENDING: a session of the install made before
+# #934 ran during this pass, so the junction is not there yet - that directory
+# is still real, and $vroot\.pending names the version that takes over when the
+# session closes. The environment every check below reads is found the same way.
+$toolDir = (& uv tool dir | Out-String).Trim()
+if ($LASTEXITCODE -ne 0 -or -not $toolDir) {
+    Assert-Fail "'uv tool dir' failed (exit $LASTEXITCODE)."
+}
+$toolLink = Join-Path $toolDir 'aelix'
+$vroot = Join-Path $env:LOCALAPPDATA 'aelix\versions'
+$attrs = [IO.File]::GetAttributes($toolLink)
+if ($env:E2E_EXPECT_PENDING) {
+    if ($attrs -band [IO.FileAttributes]::ReparsePoint) {
+        Assert-Fail "'$toolLink' is already a junction; this pass expected the switch to wait for the open session."
+    }
+    $pendingName = ([IO.File]::ReadAllText((Join-Path $vroot '.pending'))).Trim()
+    if (-not (Test-Path -LiteralPath (Join-Path $vroot "$pendingName\aelix\uv-receipt.toml"))) {
+        Assert-Fail "'$vroot\.pending' names '$pendingName', which holds no uv environment."
+    }
+    $envDir = $toolLink
+    Write-Host "layout: switch pending to $vroot\$pendingName; '$toolLink' is still the directory the open session runs from"
+} else {
+    if (-not ($attrs -band [IO.FileAttributes]::ReparsePoint)) {
+        Assert-Fail "'$toolLink' is not a junction; install.ps1 makes it one, pointing into '$vroot' (#934)."
+    }
+    $item = Get-Item -LiteralPath $toolLink -Force
+    $envDir = [string](@($item.Target) | Where-Object { $_ } | Select-Object -First 1)
+    if ($envDir.StartsWith('\??\')) { $envDir = $envDir.Substring(4) }
+    $vrootFull = [IO.Path]::GetFullPath($vroot).TrimEnd('\') + '\'
+    if (-not $envDir.StartsWith($vrootFull, [StringComparison]::OrdinalIgnoreCase) -or (Split-Path -Leaf $envDir) -ne 'aelix') {
+        Assert-Fail "the junction '$toolLink' points at '$envDir', not at a version directory under '$vroot' (#934)."
+    }
+    Write-Host "layout: $toolLink -> $envDir"
+}
+
 # -- (2) --version is the version the VERIFIED manifest named -----------------
 # The version pin in install.ps1 Step 5 (`==$version` in `$target`) is the
 # whole point of Step 4's checksum gate: only
@@ -140,10 +180,13 @@ if ($actual -cne $expected) {
 }
 Write-Host "aelix --version == $actual"
 
-# uv's own record of what it installed, as a second witness to the pin.
-$tools = (& uv tool list | Out-String)
-if ($tools -notmatch "(?m)^aelix v$([regex]::Escape($expected))\b") {
-    Assert-Fail "'uv tool list' does not report 'aelix v$expected':`n$tools"
+# uv's own record of what it installed, as a second witness to the pin: the
+# receipt of the environment the launcher runs. Not `uv tool list`, which lists
+# no tool whose directory is a junction (uv 0.13.10, ADR-0322).
+$receiptPath = Join-Path $envDir 'uv-receipt.toml'
+$receiptText = Get-Content -Raw -LiteralPath $receiptPath
+if ($receiptText -notmatch ('\{ name = "aelix",[^}]*specifier = "==' + [regex]::Escape($expected) + '"')) {
+    Assert-Fail "the uv receipt '$receiptPath' does not pin aelix ==$expected`:`n$receiptText"
 }
 
 # -- (3) The interpreter is one CI has actually executed ----------------------
@@ -161,11 +204,7 @@ if ($tools -notmatch "(?m)^aelix v$([regex]::Escape($expected))\b") {
 #
 # pyvenv.cfg rather than running python.exe: the value uv wrote IS the fact
 # being asserted, and reading it cannot be confused by a PATH surprise.
-$toolDir = (& uv tool dir | Out-String).Trim()
-if ($LASTEXITCODE -ne 0 -or -not $toolDir) {
-    Assert-Fail "'uv tool dir' failed (exit $LASTEXITCODE)."
-}
-$cfg = Join-Path (Join-Path $toolDir 'aelix') 'pyvenv.cfg'
+$cfg = Join-Path $envDir 'pyvenv.cfg'
 if (-not (Test-Path -LiteralPath $cfg)) {
     Assert-Fail "no pyvenv.cfg at '$cfg'; cannot tell which interpreter the tool environment was built on."
 }
@@ -188,7 +227,6 @@ Write-Host "tool interpreter: Python $pyMajor.$pyMinor (inside $pyRequest)"
 # --with-requirements: the new aelix still discovers it, and the new receipt
 # names it, which is what lets every later `uv tool` operation keep it.
 $expectExt = $env:E2E_EXPECT_EXTENSION
-$receiptPath = Join-Path (Join-Path $toolDir 'aelix') 'uv-receipt.toml'
 # Continue, not Stop, around a native command whose stderr is merged: Windows
 # PowerShell 5.1 turns each stderr line into an error record, and under Stop the
 # first one (uv reports progress on stderr) ends the script.

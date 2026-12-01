@@ -13,6 +13,11 @@
 # the four first-party wheels come from the checksum-verified download
 # (uv --find-links, never --no-index).
 #
+# Re-running it upgrades while aelix runs (#934, ADR-0322): each release goes to
+# a directory of its own under ${XDG_DATA_HOME:-~/.local/share}/aelix/versions,
+# and the launcher in uv's tool bin switches to it once it starts; open sessions
+# keep their version until restarted. See Step 5a.
+#
 # Configuration (all optional, via environment):
 #   AELIX_VERSION  Pin an exact release tag (e.g. v0.1.0). Default: resolve
 #                  the newest release from the GitHub API, a pre-release
@@ -72,8 +77,30 @@ die() { err "ERROR: $*"; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
 tmp="$(mktemp -d)"
-cleanup() { rm -rf "$tmp"; }
-trap cleanup EXIT INT TERM
+# Step 5 sets these (#934): the install lock this run holds, the version directory it
+# builds, whether this run has begun its switch, and whether aelix was switched to it.
+# A run that stops before the switch removes what it built, so the aelix that was
+# installed stays as it was; once its own switch has begun, never a directory the
+# launcher or uv's tool path already leads into (a signal can land between the switch
+# and `switched=yes`). Links that led there before this run (left dangling, then this
+# version pinned) do not keep a build the version check rejected (#934 review round 2).
+# Never a lock another install took over.
+lock_held=""
+new_root=""
+switching=""
+switched=""
+cleanup() {
+  if [ -n "$new_root" ] && [ -z "$switched" ] && { [ -z "$switching" ] || ! protected "$new_root"; }; then rm -rf "$new_root"; fi
+  new_root=""
+  if [ -n "$lock_held" ] && owns_lock; then rm -rf "$lock_held"; fi
+  lock_held=""
+  rm -rf "$tmp"
+}
+# INT and TERM exit after the cleanup: a trap that only cleans up lets the script go
+# on without its download directory and its lock.
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
 
 # Portable download shim (plain, no auth header): curl preferred, wget fallback.
 dl() {
@@ -284,8 +311,10 @@ log "installing $target with uv (version pinned from the verified SHA256SUMS)...
 log "interpreter request: $AELIX_PYTHON"
 # --find-links ADDS the four checksum-verified local wheels as candidates; the
 # default PyPI index stays enabled so third-party dependencies resolve. Never
-# use --no-index (it would make transitive deps unresolvable). --force makes
-# re-runs idempotent.
+# use --no-index (it would make transitive deps unresolvable). Since #934 every
+# install builds in a directory of its own that did not exist before (Step 5a
+# below); --force is what lets the add-back further down install into that same
+# new directory again.
 #
 # --python IS THE INTERPRETER GATE (#263). `uv tool install` consults NEITHER
 # .python-version (3.12) NOR uv.lock — it resolves an interpreter fresh, and it
@@ -344,21 +373,246 @@ log "interpreter request: $AELIX_PYTHON"
 # extension install` put there with `uv pip install` is not in it, so a re-run of
 # this line used to delete every extension (measured on uv 0.11.19 and 0.13.10 —
 # with and without --force, and `uv tool upgrade` too; only `--with` requirements
-# survive). So before the reinstall, the current environment's OWN python reads
+# survive). So before the install, the current environment's OWN python reads
 # what it holds (carry.py below, `collect`): the receipt's other requirements and
 # each installed distribution with an `aelix.extensions` entry point, as the
 # requirement that reproduces it (a git commit, a directory or file that still
-# exists, else name==version). They go to the reinstall as --with-requirements,
+# exists, else name==version). They go to the install as --with-requirements,
 # so they land in the new receipt too. After it, the NEW environment's python
 # (`check`) keeps an extension only when the bytes of its files hash as before: a
 # name==version an index answered with other files is taken out again. When the
-# reinstall fails with them, aelix is installed alone and they are added back one
+# install fails with them, aelix is installed alone and they are added back one
 # at a time, so one extension uv cannot install with this release leaves the
 # others in; each one left out is named. An extension never fails the update.
+# Since #934 every one of those installs goes into the NEW version directory
+# (Step 5a), and the current environment is only read.
+#
+# ── Step 5a: a new version beside the running one (#934, ADR-0322) ───────────
+# Until #934 this step ran `uv tool install --force` on the one tool environment,
+# and uv (from 0.11.0) deletes that environment entry by entry before it builds
+# the new one, with no rollback (uv 0.13.10 crates/uv-tool/src/lib.rs
+# create_environment, crates/uv-fs/src/lib.rs remove_virtualenv). On Windows a
+# running aelix holds its files and the deletion stopped half-way with os error 5
+# or 32, leaving neither version working (#934's table); on POSIX it deleted the
+# files a running session still imports from. So the install never touches the
+# environment that runs; an open session keeps its version until it is restarted:
+#
+# * each install builds a NEW directory, $vroot/<version> (or <version>.<k>, the
+#   first k free), with UV_TOOL_DIR and UV_TOOL_BIN_DIR pointing into it;
+# * only when that environment's own `aelix --version` prints the version it was
+#   built for, the launcher in uv's tool bin is switched to it: a symlink straight
+#   to $vroot/<name>/aelix/bin/aelix, replaced with rename(2). That script's
+#   shebang names its own directory's python, so a session runs from the real path
+#   of its version. uv's tool path ($(uv tool dir)/aelix) becomes a symlink to the
+#   same environment, for `uv tool list` and for the next install to find it.
+#   Nothing runs through that symlink: Python does not resolve a venv path through
+#   one, so a session started through it imports from whatever it points at later
+#   (measured on macOS for #934, ADR-0322 M7);
+# * after the switch, and only then, a version directory, or a pre-#934 tool
+#   directory moved aside, is deleted when no process runs from it (a `ps` command
+#   line, or on macOS a process's initial environment, that names a path under it)
+#   and neither the launcher nor uv's tool path leads into it (compared as physical
+#   paths, `cd -P`); one that is in use stays for a later install;
+# * one install at a time: mkdir "$vroot/.lock", with the installer's pid inside,
+#   taken before the current layout is read; each deletion and the switch first
+#   check that the pid is still this one's.
+# A pre-#934 install (uv's tool path is a real directory) is moved aside and
+# replaced by the symlink when nothing runs from it. While something does, the
+# launcher still switches, and the old directory stays where it is (a running
+# session imports from it) until an install after those sessions end.
 install_aelix() {
-  uv tool install --force --find-links "$tmp" --python "$AELIX_PYTHON" "$target" "$@"
+  UV_TOOL_DIR="$new_root" UV_TOOL_BIN_DIR="$new_root/bin" PATH="$new_root/bin:$PATH" \
+    uv tool install --force --find-links "$tmp" --python "$AELIX_PYTHON" "$target" "$@"
 }
-install_failed="uv tool install failed for '$target' (interpreter request: '$AELIX_PYTHON'). If uv reported no interpreter for that range, this machine has none inside it and managed downloads are off (UV_PYTHON_DOWNLOADS=never): install one, or set AELIX_PYTHON — but read Step 5 first: a release up to 0.1.0b2 pins openai<2.0, which dies mid-turn on 3.14 (#262)."
+tool_dir="$(uv tool dir </dev/null)" \
+  || die "'uv tool dir' failed, so this installer cannot tell where aelix is installed."
+bin_dir="$(uv tool dir --bin </dev/null)" \
+  || die "'uv tool dir --bin' failed, so this installer cannot tell where the aelix launcher goes."
+tool_link="$tool_dir/aelix"
+park_root="$(dirname "$tool_dir")"
+if [ -n "${XDG_DATA_HOME-}" ]; then
+  vroot="$XDG_DATA_HOME/aelix/versions"
+elif [ -n "${HOME-}" ]; then
+  vroot="$HOME/.local/share/aelix/versions"
+else
+  die "neither XDG_DATA_HOME nor HOME is set, so there is no place to keep aelix's versions."
+fi
+# physical <dir>: <dir> with every symlink in it resolved (`cd -P`), so two spellings
+# of one directory (a trailing slash, a symlinked parent) compare equal; nothing when
+# it is empty or not a directory this shell can enter. Always exits 0 (`set -e`): the
+# caller reads the emptiness.
+physical() { if [ -n "$1" ]; then (cd -P "$1" 2>/dev/null && pwd -P) || true; fi; }
+# launcher_env: the environment the launcher in uv's tool bin runs, as a physical
+# path: two levels above the script it is a symlink to (this layout's launcher and
+# uv's own). Nothing when it is not a symlink or leads nowhere.
+launcher_env() {
+  _t="$(readlink "$bin_dir/aelix" 2>/dev/null)" || return 0
+  case "$_t" in /*) ;; *) _t="$bin_dir/$_t" ;; esac
+  physical "$(dirname "$(dirname "$_t")")"
+}
+# protected <dir>: true when the launcher or uv's tool path leads into <dir>, compared
+# as physical paths: what aelix runs now, which no step here deletes, whatever its
+# receipt says or however its path was spelled (#934 review: a trailing slash on
+# XDG_DATA_HOME, or an environment with no uv-receipt.toml, made the current version
+# look like an old one). A <dir> that cannot be resolved counts as protected.
+protected() {
+  _pd="$(physical "$1")"
+  [ -n "$_pd" ] || return 0
+  for _e in "$(launcher_env)" "$(physical "$tool_link")"; do
+    case "$_e/" in "$_pd/"*) return 0 ;; esac
+  done
+  return 1
+}
+# owns_lock: the install lock still names this run's pid. A run whose lock another
+# install took over (it judged this one gone) switches nothing and deletes nothing.
+owns_lock() {
+  [ -n "$lock_held" ] && [ "$(cat "$lock_held/pid" 2>/dev/null || true)" = "$$" ]
+}
+# holders <dir>: each process whose command line names a path under <dir> (or under
+# its physical path), as its pid and command line; this shell's own left out. A
+# Python session's argv holds the interpreter path its shebang named. On macOS the
+# listing also carries each process's initial environment (`ps -E`, this user's
+# processes): a framework-build Python (Homebrew's, python.org's, Apple's) re-spawns
+# itself as .../Python.app/Contents/MacOS/Python, so its argv names no path under the
+# version, and passes the interpreter it was started as in __PYVENV_LAUNCHER__, which
+# Python then takes out of os.environ but `ps -E` still shows (measured for #934,
+# ADR-0322). Linux without ps (a slim container image has none) reads /proc instead.
+# Exits 2 when neither lists the processes, and every caller then keeps <dir>.
+holders() {
+  _envs=""
+  if [ "$(uname -s 2>/dev/null)" = Darwin ]; then _envs="-E"; fi
+  if _all="$(ps -A -ww $_envs -o pid= -o args= 2>/dev/null </dev/null)" && [ -n "$_all" ]; then
+    :
+  elif [ -z "$_envs" ] && [ -r /proc/self/cmdline ]; then
+    _all="$(for _c in /proc/[0-9]*/cmdline; do
+      _p="${_c#/proc/}"
+      printf '%s %s\n' "${_p%/cmdline}" "$(tr '\000' ' ' < "$_c" 2>/dev/null)"
+    done)"
+    [ -n "$_all" ] || return 2
+  else
+    return 2
+  fi
+  _pd="$(physical "$1")"
+  printf '%s\n' "$_all" | D="$1/" P="${_pd:+$_pd/}" ME="$$" \
+    awk '(index($0, ENVIRON["D"]) || (ENVIRON["P"] != "" && index($0, ENVIRON["P"]))) && $1 != ENVIRON["ME"]'
+}
+# installed_version <env dir>: the aelix version its own dist-info names, or nothing.
+installed_version() {
+  for _i in "$1"/lib/python*/site-packages/aelix-*.dist-info; do
+    if [ -d "$_i" ]; then _v="${_i##*/aelix-}"; printf '%s\n' "${_v%.dist-info}"; return 0; fi
+  done
+}
+# read_current: the environment aelix runs from now (cur_env, as a physical path) and
+# its version: where the launcher leads, else where uv's tool path leads (a symlink
+# into the versions, or the real directory an install before #934 made). One without
+# a uv-receipt.toml is not read as an aelix install (#934's failure left some half
+# deleted); `protected` still keeps it.
+cur_env=""
+cur_version=""
+read_current() {
+  cur_env=""
+  for _e in "$(launcher_env)" "$(physical "$tool_link")"; do
+    if [ -n "$_e" ] && [ -f "$_e/uv-receipt.toml" ]; then cur_env="$_e"; break; fi
+  done
+  cur_version=""
+  if [ -n "$cur_env" ]; then cur_version="$(installed_version "$cur_env")"; fi
+}
+# unchanged: what a stopped install leaves, for its last line.
+unchanged() {
+  if [ -n "$cur_version" ]; then
+    printf '%s' "aelix $cur_version is still installed and unchanged."
+  elif [ -n "$cur_env" ] || [ -n "$(launcher_env)$(physical "$tool_link")" ]; then
+    printf '%s' "The aelix installed before is still installed and unchanged."
+  else
+    printf '%s' "Nothing was installed."
+  fi
+}
+# die_install: uv could not build the new version. The interpreter hint only when
+# no interpreter inside the request is installed here (#934): it used to follow
+# every failure, os error 5 included, and point away from the cause.
+die_install() {
+  _why="uv tool install failed for '$target' (interpreter request: '$AELIX_PYTHON'); uv's message is above."
+  if ! uv python find "$AELIX_PYTHON" >/dev/null 2>&1 </dev/null; then
+    _why="$_why No Python inside that request is installed here, and uv did not download one (managed downloads off with UV_PYTHON_DOWNLOADS=never, or no network): install one, or set AELIX_PYTHON — but read Step 5 first: a release up to 0.1.0b2 pins openai<2.0, which dies mid-turn on 3.14 (#262)."
+  fi
+  die "$_why $(unchanged)"
+}
+# take_lock: one install at a time. A lock whose pid is alive stops this one; one
+# whose owner is gone (killed, or the machine restarted) is taken over: only while it
+# still names that owner, and given back when what was moved names a live one (two
+# installs that found one stale lock at once). $vroot becomes its physical path.
+take_lock() {
+  mkdir -p "$vroot" || die "cannot create $vroot. $(read_current; unchanged)"
+  vroot="$(physical "$vroot")"
+  [ -n "$vroot" ] || die "cannot enter the directory for aelix's versions. $(read_current; unchanged)"
+  _waited=0
+  _nolock=0
+  while ! mkdir "$vroot/.lock" 2>/dev/null; do
+    if [ ! -e "$vroot/.lock" ] && [ ! -L "$vroot/.lock" ]; then
+      # Not another install's lock: this directory takes no lock (read-only, full).
+      _nolock=$((_nolock + 1))
+      [ "$_nolock" -lt 3 ] || die "cannot create the install lock $vroot/.lock. $(read_current; unchanged)"
+      continue
+    fi
+    _owner="$(cat "$vroot/.lock/pid" 2>/dev/null || true)"
+    if [ -n "$_owner" ] && kill -0 "$_owner" 2>/dev/null; then
+      die "another aelix install is running (pid $_owner); run this line again when it has finished (if none is, remove $vroot/.lock). $(read_current; unchanged)"
+    fi
+    if [ -z "$_owner" ] && [ "$_waited" -lt 3 ]; then
+      # Its owner may not have written its pid yet.
+      _waited=$((_waited + 1))
+      sleep 1
+      continue
+    fi
+    [ "$(cat "$vroot/.lock/pid" 2>/dev/null || true)" = "$_owner" ] || continue
+    log "taking over the install lock ${_owner:+of pid $_owner }that no running install holds."
+    if mv "$vroot/.lock" "$vroot/.lock-stale-$$" 2>/dev/null; then
+      _moved="$(cat "$vroot/.lock-stale-$$/pid" 2>/dev/null || true)"
+      if [ "$_moved" != "$_owner" ] && [ -n "$_moved" ] && kill -0 "$_moved" 2>/dev/null; then
+        if [ ! -e "$vroot/.lock" ]; then mv "$vroot/.lock-stale-$$" "$vroot/.lock" 2>/dev/null || true; fi
+        die "another aelix install is running (pid $_moved); run this line again when it has finished. $(read_current; unchanged)"
+      fi
+      rm -rf "$vroot/.lock-stale-$$"
+    else
+      _nolock=$((_nolock + 1))
+      [ "$_nolock" -lt 3 ] || die "cannot take over the install lock $vroot/.lock. $(read_current; unchanged)"
+    fi
+  done
+  lock_held="$vroot/.lock"
+  printf '%s\n' "$$" > "$vroot/.lock/pid"
+}
+# gc <keep>: delete each version directory but <keep>, and each pre-#934 tool
+# directory moved aside, that the launcher and uv's tool path do not lead into and no
+# process runs from; while this run holds the lock.
+gc() {
+  for _d in "$vroot"/* "$park_root"/.aelix-legacy-*; do
+    if [ ! -d "$_d" ] || [ -L "$_d" ] || [ "$_d" = "$vroot/$1" ]; then continue; fi
+    if protected "$_d"; then continue; fi
+    _h="$(holders "$_d")" || continue
+    [ -z "$_h" ] || continue
+    if ! owns_lock; then
+      log "another install took over the install lock; this one deletes no old version."
+      return 0
+    fi
+    rm -rf "$_d" 2>/dev/null || log "could not delete all of $_d; the next install tries again."
+  done
+}
+# Under the lock, so an install that switched while this one waited for it is read as
+# the current one (#934 review: read before the lock, a just-switched version looked
+# old to this run).
+take_lock
+read_current
+new_name="$version"
+_k=0
+# mkdir picks the name, so two installs never build in one directory.
+while ! mkdir "$vroot/$new_name" 2>/dev/null; do
+  if [ ! -e "$vroot/$new_name" ] && [ ! -L "$vroot/$new_name" ]; then die "cannot create $vroot/$new_name. $(unchanged)"; fi
+  _k=$((_k + 1))
+  new_name="$version.$_k"
+done
+new_root="$vroot/$new_name"
+new_env="$new_root/aelix"
+log "installing into $new_root; the aelix that runs now is not touched until the new one works."
 carry="$tmp/carry"
 mkdir "$carry"
 cat > "$tmp/carry.py" <<'AELIX_CARRY_PY'
@@ -901,56 +1155,56 @@ add_back() {
   done
   if [ "$_last" = ok ]; then return 0; fi
   if [ -s "$carry/in.txt" ] && install_aelix --with-requirements "$carry/in.txt"; then return 0; fi
-  install_aelix || die "$install_failed"
+  install_aelix || die_install
   not_carried "$carry/in.txt"
   : > "$carry/in.txt"
 }
-env_dir=""
-if _tool_dir="$(uv tool dir 2>/dev/null </dev/null)" && [ -f "$_tool_dir/aelix/uv-receipt.toml" ]; then
-  env_dir="$_tool_dir/aelix"
-fi
 carried=""
 : > "$carry/unread.txt"
-if [ -n "$env_dir" ]; then
-  log "reading what the current aelix environment holds ($env_dir)..."
-  if ! "$env_dir/bin/python" -I -c pass >/dev/null 2>&1 </dev/null; then
+if [ -n "$cur_env" ]; then
+  # A command printed for one left out names uv's tool path when it leads to this
+  # environment: after the switch it leads to the new one, and this directory goes.
+  shown="$cur_env"
+  if [ -L "$tool_link" ] && [ "$(physical "$tool_link")" = "$cur_env" ]; then shown="$tool_link"; fi
+  log "reading what the current aelix environment holds ($cur_env)..."
+  if ! "$cur_env/bin/python" -I -c pass >/dev/null 2>&1 </dev/null; then
     log "the current aelix environment's python does not run, so nothing in it can be carried over."
-    names_in_files "$env_dir" > "$carry/unread.txt"
-  elif "$env_dir/bin/python" -I "$tmp/carry.py" collect "$env_dir" "$carry" </dev/null; then
+    names_in_files "$cur_env" > "$carry/unread.txt"
+  elif "$cur_env/bin/python" -I "$tmp/carry.py" collect "$shown" "$carry" </dev/null; then
     if [ -s "$carry/with.txt" ]; then carried=yes; fi
   else
     log "could not read the current aelix environment; nothing in it is carried over."
-    names_in_files "$env_dir" > "$carry/unread.txt"
+    names_in_files "$cur_env" > "$carry/unread.txt"
   fi
 fi
 if [ -z "$carried" ]; then
-  install_aelix || die "$install_failed"
+  install_aelix || die_install
 else
   cp "$carry/with.txt" "$carry/in.txt"
   if ! install_aelix --with-requirements "$carry/in.txt"; then
     after_uv
-    log "the reinstall with the carried requirements failed; installing aelix alone, then adding them back one at a time."
-    install_aelix || die "$install_failed"
+    log "the install with the carried requirements failed; installing aelix alone, then adding them back one at a time."
+    install_aelix || die_install
     add_back
   fi
   if [ -s "$carry/in.txt" ]; then
     _check=0
-    "$env_dir/bin/python" -I "$tmp/carry.py" check "$carry" "$carry/in.txt" </dev/null || _check=$?
+    "$new_env/bin/python" -I "$tmp/carry.py" check "$carry" "$carry/in.txt" </dev/null || _check=$?
     if [ "$_check" -eq 3 ]; then
       log "reinstalling without what was taken out..."
       if [ ! -s "$carry/kept.txt" ]; then
-        install_aelix || die "$install_failed"
+        install_aelix || die_install
         carried=""
       elif ! install_aelix --with-requirements "$carry/kept.txt"; then
         after_uv
         log "that reinstall failed; installing aelix with nothing carried over."
-        install_aelix || die "$install_failed"
+        install_aelix || die_install
         not_carried "$carry/kept.txt"
         carried=""
       fi
     elif [ "$_check" -ne 0 ]; then
       log "could not compare the carried extensions (exit $_check); installing aelix with nothing carried over."
-      install_aelix || die "$install_failed"
+      install_aelix || die_install
       not_carried "$carry/in.txt"
       carried=""
     fi
@@ -958,11 +1212,72 @@ else
     carried=""
   fi
 fi
+
+# The switch (#934). Only an environment whose own entry point exits 0 and prints the
+# version it was built for on stdout takes over; up to here nothing the current aelix
+# runs from changed.
+_rc=0
+_got="$("$new_env/bin/aelix" --version 2>"$tmp/version.err" </dev/null)" || _rc=$?
+if [ "$_rc" -ne 0 ] || [ "$_got" != "$version" ]; then
+  _why="printed '$_got'"
+  if [ "$_rc" -ne 0 ]; then _why="exited $_rc (stdout '$_got')"; fi
+  if [ -s "$tmp/version.err" ]; then _why="$_why, and on stderr '$(head -c 300 "$tmp/version.err" | tr '\n' ' ' | sed 's/ *$//')'"; fi
+  die "the new aelix in $new_env $_why for --version, not $version, so aelix was not switched to it. $(unchanged)"
+fi
+if ! owns_lock; then
+  die "another aelix install took over the install lock (pid $(cat "$lock_held/pid" 2>/dev/null || echo unknown)) while this one built, so this one did not switch aelix. $(unchanged)"
+fi
+# The sessions of the version before, each pid once: a session of an install before
+# #934 names its directory as uv wrote the path, which differs from cur_env's physical
+# form when a part of uv's tool path is a symlink (macOS's /tmp, a symlinked HOME;
+# #934 review round 2). Only that real directory: a session started through the
+# symlink of this layout is not one gc keeps (ADR-0322's known limits), so it is not
+# counted as one that keeps its version (review round 3).
+_open=""
+if [ -n "$cur_env" ]; then
+  _open="$({ holders "$cur_env" || true; if [ ! -L "$tool_link" ] && [ "$(physical "$tool_link")" = "$cur_env" ]; then holders "$tool_link" || true; fi; } | awk '!seen[$1]++')"
+fi
+mkdir -p "$bin_dir" || die "cannot create $bin_dir. $(unchanged)"
+rm -f "$bin_dir/.aelix-switch-$$"
+switching=yes
+if ! { ln -s "$new_env/bin/aelix" "$bin_dir/.aelix-switch-$$" && mv -f "$bin_dir/.aelix-switch-$$" "$bin_dir/aelix"; }; then
+  rm -f "$bin_dir/.aelix-switch-$$"
+  die "could not point $bin_dir/aelix at $new_env/bin/aelix. $(unchanged)"
+fi
+switched=yes
+# uv's tool path follows. When it cannot (its directory is read-only, or a file), it
+# keeps leading to the version before, which `gc` then keeps (`protected`), and
+# 'uv tool list' names that version until an install can move it.
+# `ln -sfn`, not `ln -s` + `mv -f`: mv onto a symlink to a directory moves into that
+# directory (BSD and GNU alike, ADR-0322). Nothing runs through this link.
+if ! mkdir -p "$tool_dir" 2>/dev/null; then
+  log "could not create $tool_dir, so $tool_link does not lead to aelix $version; 'uv tool list' does not name it until an install that can."
+elif [ -L "$tool_link" ] || [ ! -e "$tool_link" ]; then
+  ln -sfn "$new_env" "$tool_link" \
+    || log "could not point $tool_link at $new_env; 'uv tool list' names the version before this one, which is kept, until an install that can."
+elif [ -d "$tool_link" ]; then
+  if _legacy="$(holders "$tool_link")" && [ -z "$_legacy" ]; then
+    _parked="$park_root/.aelix-legacy-$(date +%s)-$$"
+    if mv "$tool_link" "$_parked"; then
+      ln -s "$new_env" "$tool_link" \
+        || log "could not point $tool_link at $new_env; 'uv tool list' does not list aelix until the next install."
+    else
+      log "could not move the aelix installed before #934 out of $tool_link; 'uv tool list' names it until the next install."
+    fi
+  else
+    log "the aelix installed in $tool_link before this layout still runs, so it stays there until an install after its sessions end; 'uv tool list' names it until then."
+  fi
+fi
+gc "$new_name"
+if [ -n "$_open" ]; then
+  log "aelix $version is installed. $(printf '%s\n' "$_open" | wc -l | tr -d ' ') open aelix process(es) keep running ${cur_version:-the version before} until you restart them."
+fi
+
 if [ -s "$carry/unread.txt" ]; then
   while IFS= read -r _x; do
     log "not carried: $_x - the current environment could not be read"
   done < "$carry/unread.txt"
-  if "$env_dir/bin/aelix" extension restore --help >/dev/null 2>&1 </dev/null; then
+  if "$new_env/bin/aelix" extension restore --help >/dev/null 2>&1 </dev/null; then
     log "'aelix extension restore --all' puts back each one 'aelix extension install' recorded at a pin; the next interactive aelix start does it too."
   else
     log "aelix $version has no restore command: reinstall each with 'aelix extension install <the git URL, path or name you installed it from>'."
@@ -975,7 +1290,7 @@ fi
 if [ -n "$carried" ] && [ -s "$carry/extensions.txt" ]; then
   log "carried over: $(tr '\n' ',' < "$carry/extensions.txt" | sed 's/,$//; s/,/, /g'). Checking them with the new aelix:"
   _verify=0
-  "$env_dir/bin/aelix" extension verify </dev/null || _verify=$?
+  "$new_env/bin/aelix" extension verify </dev/null || _verify=$?
   case "$_verify" in
     0) log "every carried extension binds on aelix $version." ;;
     1) log "an extension above does not bind on aelix $version. The update is kept, and aelix leaves out what does not bind; 'aelix extension remove <name>' removes one." ;;

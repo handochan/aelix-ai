@@ -20,6 +20,39 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Re-running the install line while aelix runs works, and the open sessions keep
+  running (#934, ADR-0322).** On Windows the line stopped with `os error 5` or `32`
+  when an aelix session was open, after uv had already deleted half of aelix's
+  environment, so neither version started (#934's table, windows-latest, Windows
+  PowerShell 5.1, uv 0.13.10); on Linux and macOS it replaced the files an open
+  session imports from. Both installers now build each release in a directory of
+  its own (`%LOCALAPPDATA%\aelix\versions` on Windows,
+  `${XDG_DATA_HOME:-~/.local/share}/aelix/versions` elsewhere) and switch to it only
+  after its own `aelix --version` prints the release's version: on Windows by
+  pointing a junction behind the `aelix.exe` launcher, which is never rewritten once
+  it exists; elsewhere by replacing the launcher symlink with one to the new
+  version. An open session keeps the version it started with until you restart it,
+  and the installer says how many there are; a version is deleted only after a
+  switch (on Windows, also once a switch is left pending, below) and only when
+  nothing runs from it (on macOS also a session on a framework-build Python such as
+  Homebrew's, whose command line does not name its version), by that install or a
+  later one. An install made before this release is moved
+  aside the same way: on Windows, while one of its sessions is open, the new version
+  waits beside it and a hidden waiter switches when the last of them closes (until
+  then `aelix` starts the old version, and the installer says so). One install runs
+  at a time. A failure at any step leaves the installed version as it was, and the
+  last line says so; the interpreter hint now follows a failure only when no
+  interpreter inside the request is installed. The extensions carried over
+  (ADR-0321) are installed and checked in the new version. Measured end to end in
+  the `install.ps1 e2e` (both shells) and `install.sh e2e` (ubuntu, macOS) jobs,
+  from an install of v0.1.0 by the previous line with a session open (probe runs
+  46445947643 and, on the installers after review round 2, 46515923138, four jobs green
+  each; the later one also holds a session on Homebrew's Python 3.14 on macOS).
+  `uv tool list` no longer lists aelix, and `uv tool uninstall aelix` no longer
+  removes it: the getting-started guide gives the commands that do.
+
 ## [0.1.1] - 2026-11-26
 
 Cut as the tag `v0.1.1` (distribution version `0.1.1`), a patch on 0.1.0: on

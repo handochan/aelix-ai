@@ -1086,13 +1086,56 @@ def test_a_name_the_console_cannot_encode_prints_escaped(
 
 
 def _step5_sh() -> str:
+    """Step 5's lines from the install on, behind the script's own cleanup trap,
+    which removes a version directory a stopped install built (#934). An install.sh
+    from before #934 runs behind its own trap, which removes the download directory
+    only, so the rows run against it fail on what they check (ADR-0322's Tests)."""
+
     text = _SH.read_text(encoding="utf-8")
-    return text[text.index("install_aelix() {") : text.index("# ── Step 6")]
+    if 'lock_held=""\n' in text:
+        cleanup = text[text.index('lock_held=""\n') : text.index("trap 'cleanup; exit 143' TERM\n")]
+        cleanup += "trap 'cleanup; exit 143' TERM\n"
+    else:
+        start = text.index("cleanup() {")
+        cleanup = text[start : text.index("\n", text.index("trap cleanup", start)) + 1]
+    return cleanup + "set -eu\n" + text[text.index("install_aelix() {") : text.index("# ── Step 6")]
+
+
+def _step5_ps1_layout() -> str:
+    """The #934 layout functions install.ps1 defines before Step 5 (ADR-0322); none
+    in an install.ps1 from before #934, as for ``_step5_sh``."""
+
+    text = _PS1.read_text(encoding="utf-8").replace("\r\n", "\n")
+    if "    $layoutSource = @'\n" not in text:
+        return ""
+    end = text.index("    . ([ScriptBlock]::Create($layoutSource))\n")
+    return text[text.index("    $layoutSource = @'\n") : end] + text[end : text.index("\n", end) + 1]
 
 
 def _step5_ps1() -> str:
     text = _PS1.read_text(encoding="utf-8").replace("\r\n", "\n")
     return text[text.index("    function Install-Aelix {") : text.index("    # -- Step 6")]
+
+
+def _ps1_state() -> str:
+    """install.ps1's own lines that set Step 5's state before its ``try`` (the
+    version directory, ``$switching``, ``$switched``, the lock), so a row runs on what
+    the script sets and one it drops fails under StrictMode as the script would
+    (#934 review round 3, mutant PR4); none in an install.ps1 from before #934."""
+
+    text = _PS1.read_text(encoding="utf-8").replace("\r\n", "\n")
+    if "\n$newRoot = ''\n" not in text:
+        return ""
+    start = text.index("\n$newRoot = ''\n") + 1
+    return text[start : text.index("\ntry {\n", start) + 1]
+
+
+def _ps1_finally() -> str:
+    """install.ps1's own finally block: the lock, a version directory a stopped
+    install built, the download directory."""
+
+    text = _PS1.read_text(encoding="utf-8").replace("\r\n", "\n")
+    return text[text.rindex("\nfinally {\n") + 1 :]
 
 
 def _exe(path: Path, body: str) -> None:
@@ -1116,24 +1159,47 @@ class _Step5:
         self.calls = root / "uv-calls"
         self.codes = root / "codes"
         self.took = root / "check-took"
-        tools = root / "tools"
+        self.dirs = root / "uv-dirs"
+        self.tools = tools = root / "tools"
+        self.bin = root / "bin"
+        self.template = root / "template"
+        # #934: the version directories (child_env makes `root` the HOME and puts
+        # LOCALAPPDATA under it).
+        self.vroot = (
+            root / ".local" / "share" / "aelix" / "versions"
+            if shell == "sh"
+            else root / "AppData" / "Local" / "aelix" / "versions"
+        )
+        # A stub uv. `tool install` records its arguments (and, apart, where it was
+        # told to build), exits with the next code it is given, and on success puts
+        # the stub environment where uv would: $UV_TOOL_DIR/aelix, else uv's own
+        # tool directory. A failed build removes that environment, as uv does.
         _exe(
             root / "stubs" / "uv",
             f'case "$1 $2" in\n'
-            f'  "tool dir") echo "{tools}" ;;\n'
+            f'  "tool dir") if [ "${{3-}}" = "--bin" ]; then echo "{self.bin}"; else echo "{tools}"; fi ;;\n'
             f'  "tool install") shift 2; line="$*"; prev=""\n'
             f'    for a in "$@"; do\n'
             f'      if [ "$prev" = "--with-requirements" ]; then line="$line | $(tr "\\n" ";" < "$a")"; fi\n'
             f'      prev="$a"\n'
             f"    done\n"
             f'    echo "$line" >> "{self.calls}"\n'
+            f'    dest="${{UV_TOOL_DIR:-{tools}}}"\n'
+            f'    echo "${{UV_TOOL_DIR:-default}}" >> "{self.dirs}"\n'
             f'    code=$(head -n 1 "{self.codes}"); sed 1d "{self.codes}" > "{self.codes}.n"; mv "{self.codes}.n" "{self.codes}"\n'
-            f'    if [ "${{code:-0}}" != 0 ] && [ -f "{root / "uv-says"}" ]; then cat "{root / "uv-says"}" >&2; fi\n'
-            f'    exit "${{code:-0}}" ;;\n'
+            f'    rm -rf "$dest/aelix"\n'
+            f'    if [ "${{code:-0}}" != 0 ]; then\n'
+            f'      if [ -f "{root / "uv-says"}" ]; then cat "{root / "uv-says"}" >&2; fi\n'
+            f'      exit "$code"\n'
+            f"    fi\n"
+            f'    mkdir -p "$dest"; cp -R "{self.template}" "$dest/aelix"\n'
+            f'    if [ -z "${{UV_TOOL_DIR-}}" ]; then mkdir -p "{self.bin}"; cp "{self.template}/Scripts/aelix.exe" "{self.bin}/aelix.exe"; fi\n'
+            f"    exit 0 ;;\n"
             f"  *) exit 2 ;;\n"
             f"esac\n",
         )
         self.env = tools / "aelix"
+        self.existing = existing
         if existing:
             self.env.mkdir(parents=True)
             (self.env / "uv-receipt.toml").write_text("[tool]\n", encoding="utf-8")
@@ -1146,10 +1212,20 @@ class _Step5:
         self.kept_lines: list[str] | None = None  # None: every requirement check was given
         self.dist_infos: dict[str, bool] = {}  # dist-info stem -> has [aelix.extensions]
         self.metadata: dict[str, str] = {}  # dist-info stem -> its METADATA text
+        self.new_version = "0.1.1"  # what the new environment's `aelix --version` prints
+        self.version_code = 0  # ... its exit code (#934 review C7)
+        self.version_to_stderr = False  # ... and whether it prints it on stderr instead
+        self.sh_prelude = ""  # shell lines before Step 5 (#934 layout tests)
+        self.sh_override = ""  # shell lines after Step 5's functions, before it takes the lock
+        self.ps1_prelude = ""  # PowerShell lines after the layout functions (overrides)
+        self.extra_env: dict[str, str] = {}  # more environment for the run (#934 review C5)
+        self.timeout = 120
 
     def run(
         self, *codes: int, merged: bool = False
     ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        # Step 5's cleanup removes the download directory, as the script's does (#934).
+        self.tmp.mkdir(parents=True, exist_ok=True)
         self.codes.write_text("".join(f"{c}\n" for c in codes), encoding="utf-8")
         restore = [
             f"aelix-install: not carried: {x} - reinstall it with: X" for x in self.with_lines
@@ -1172,41 +1248,65 @@ class _Step5:
             f"  exit {0 if self.python == 'ok' else 1}\n"
             f"fi\n"
             f'case "$3" in\n'
-            f'  collect) state="$5"; printf "{_printf(self.with_lines)}" > "$state/with.txt"\n'
+            f'  collect) state="$5"; echo "$4" > "{self.root / "collect-shown"}"\n'
+            f'    printf "{_printf(self.with_lines)}" > "$state/with.txt"\n'
             f'    printf "{_printf(restore)}" > "$state/restore.txt"\n'
             f'    printf "{_printf(failed)}" > "$state/failed.txt"\n'
             f"    exit {self.collect_code} ;;\n"
-            f'  check) state="$4"; cp "$5" "{self.took}"; {kept}\n'
+            f'  check) state="$4"; cp "$5" "{self.took}"; echo "$0" >> "{self.root / "ran-check"}"; {kept}\n'
             f'    cp "$state/kept.txt" "$state/extensions.txt"; exit {self.check_code} ;;\n'
             f"esac\nexit 9\n"
         )
         aelix = (
+            f'if [ "$1" = "--version" ]; then echo "{self.new_version}"{" >&2" if self.version_to_stderr else ""}; '
+            f"exit {self.version_code}; fi\n"
             f'if [ "$2" = "restore" ]; then exit {self.restore_help_code}; fi\n'
+            f'echo "$0" >> "{self.root / "ran-verify"}"\n'
             f'echo "verify ran: $*"\nexit {self.verify_code}\n'
         )
-        for scripts, py, launcher, site in (
-            ("bin", "python", "aelix", "lib/python3.12/site-packages"),
-            ("Scripts", "python.exe", "aelix.exe", "Lib/site-packages"),
-        ):
-            if self.python != "missing":
-                _exe(self.env / scripts / py, python)
-            _exe(self.env / scripts / launcher, aelix)
-            for stem, extension in self.dist_infos.items():
-                info = self.env / site / f"{stem}.dist-info"
-                info.mkdir(parents=True, exist_ok=True)
-                group = "aelix.extensions" if extension else "console_scripts"
-                (info / "entry_points.txt").write_text(f"[{group}]\nx = y:z\n", encoding="utf-8")
-                if stem in self.metadata:
-                    (info / "METADATA").write_text(self.metadata[stem], encoding="utf-8")
+        # The current environment, and the template the stub uv copies into a new one.
+        for env, current in ((self.env, True), (self.template, False)):
+            if current and not self.existing:
+                continue
+            for scripts, py, launcher, site in (
+                ("bin", "python", "aelix", "lib/python3.12/site-packages"),
+                ("Scripts", "python.exe", "aelix.exe", "Lib/site-packages"),
+            ):
+                if self.python != "missing":
+                    _exe(env / scripts / py, python)
+                _exe(env / scripts / launcher, aelix)
+                if not current:
+                    continue
+                for stem, extension in self.dist_infos.items():
+                    info = env / site / f"{stem}.dist-info"
+                    info.mkdir(parents=True, exist_ok=True)
+                    group = "aelix.extensions" if extension else "console_scripts"
+                    (info / "entry_points.txt").write_text(f"[{group}]\nx = y:z\n", encoding="utf-8")
+                    if stem in self.metadata:
+                        (info / "METADATA").write_text(self.metadata[stem], encoding="utf-8")
+            (env / "uv-receipt.toml").write_text("[tool]\n", encoding="utf-8")
+        # The launcher an existing install has: uv's symlink to the environment's
+        # script (POSIX), its trampoline (Windows).
+        if self.existing and not (self.bin / ("aelix" if self.shell == "sh" else "aelix.exe")).exists():
+            self.bin.mkdir(parents=True, exist_ok=True)
+            if self.shell == "sh":
+                (self.bin / "aelix").symlink_to(self.env / "bin" / "aelix")
+            else:
+                _exe(self.bin / "aelix.exe", aelix)
         env = child_env(
-            self.root, PATH=f"{self.root / 'stubs'}{os.pathsep}/usr/bin{os.pathsep}/bin"
+            self.root, PATH=f"{self.root / 'stubs'}{os.pathsep}/usr/bin{os.pathsep}/bin", **self.extra_env
         )
         if self.shell == "sh":
+            step5 = _step5_sh()
+            if self.sh_override:
+                cut = step5.index("\ntake_lock\nread_current\n") + 1
+                step5 = step5[:cut] + self.sh_override + step5[cut:]
             script = (
                 'log() { printf "%s\\n" "aelix-install: $*"; }\n'
                 'die() { printf "%s\\n" "aelix-install: ERROR: $*"; exit 1; }\n'
                 f'tmp="{self.tmp}"; target="aelix[tui]==0.1.1"; AELIX_PYTHON=">=3.11,<3.15"; version=0.1.1\n'
-                "set -eu\n" + _step5_sh()
+                + self.sh_prelude
+                + step5
             )
             argv = ["sh", "-c", script]
         else:
@@ -1225,7 +1325,13 @@ class _Step5:
                 + 'function Write-Log { param([string]$Message) Write-Host "aelix-install: $Message" }\n'
                 'function Stop-WithError { param([string]$Message) Write-Host "aelix-install: ERROR: $Message"; exit 1 }\n'
                 f"$tmp = '{self.tmp}'; $target = 'aelix[tui]==0.1.1'; $AelixPython = '>=3.11,<3.15'; $version = '0.1.1'\n"
-                + _step5_ps1(),
+                + _ps1_state()
+                + "try {\n"
+                + _step5_ps1_layout()
+                + self.ps1_prelude
+                + _step5_ps1()
+                + "}\n"
+                + _ps1_finally(),
                 encoding="utf-8",
             )
             argv = [str(shutil.which("pwsh")), "-NoProfile", "-NonInteractive", "-File", str(path)]
@@ -1237,7 +1343,7 @@ class _Step5:
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=120,
+            timeout=self.timeout,
             check=False,
         )
         calls = self.calls.read_text(encoding="utf-8").splitlines() if self.calls.exists() else []
@@ -1286,7 +1392,15 @@ def test_step5_with_no_current_environment_installs_as_before(tmp_path: Path, sh
     box = _Step5(tmp_path, shell, existing=False)
     result, calls = box.run(0)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert calls == [box.call()]
+    built = str(box.vroot / "0.1.1")
+    if shell == "sh":
+        assert calls == [box.call()]
+        assert box.dirs.read_text(encoding="utf-8").splitlines() == [built]
+    else:
+        # #934: a first install on Windows also makes the launcher, once, with uv's
+        # default directories; the junction then leads it to the version built.
+        assert calls == [box.call(), box.call()]
+        assert box.dirs.read_text(encoding="utf-8").splitlines() == [built, "default"]
     assert "carried over" not in result.stdout
 
 

@@ -8,11 +8,12 @@
 # .github/workflows/ci.yml), and CI runs the full test suite on the same
 # runner under 3.11, 3.12, 3.13 and 3.14. What CI does not cover: the agent itself. That
 # was hand-checked on one Windows host, by one person, in one locale
-# (2026-09-09) -- no second machine, no long run, and no upgrade path, since
-# the previous beta had no Windows story to upgrade from. Known gaps live in
-# SLICE-STATUS.md; the README's "Platform support" section is the canonical
-# statement. Treat a successful install as the beginning of the test, not the
-# end of it.
+# (2026-09-09) -- no second machine and no long run. Since #934 the e2e jobs
+# also upgrade, from an install of v0.1.0 made by this line before #934, while an
+# aelix session of it runs, and again under a session of the new layout
+# (ADR-0322). Known gaps live in SLICE-STATUS.md; the README's "Platform
+# support" section is the canonical statement. Treat a successful install as the
+# beginning of the test, not the end of it.
 #
 # It mirrors install.sh step for step: download the release wheels from the
 # GitHub Release, verify each one against the published SHA256SUMS manifest (a
@@ -21,6 +22,11 @@
 # resolve from PyPI as usual; the four first-party wheels come from the
 # checksum-verified download (uv --find-links, never --no-index). The pin is
 # what makes the gate binding rather than advisory -- see Step 5.
+#
+# Re-running it upgrades while aelix runs (#934, ADR-0322): each release goes to
+# a directory of its own under %LOCALAPPDATA%\aelix\versions, and a junction
+# behind the never-rewritten aelix.exe launcher switches to it once it starts;
+# open sessions keep their version until restarted -- see Step 5a.
 #
 # Configuration (all optional, via environment):
 #   AELIX_VERSION  Pin an exact release tag (e.g. v0.1.0; Windows needs
@@ -144,6 +150,15 @@ function Test-Have {
 
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("aelix-install-" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+
+# Step 5 sets these (#934): the version directory this run builds, whether this
+# run has begun moving the junction, whether aelix was switched to it (or a switch
+# to it is pending), and the install lock it holds. A run that stops before the
+# switch removes what it built, so the aelix that was installed stays as it was.
+$newRoot = ''
+$switching = $false
+$switched = $false
+$lockHeld = ''
 
 try {
     # Plain download (no auth header), the Invoke-WebRequest analogue of `dl`.
@@ -323,7 +338,9 @@ try {
     # --find-links ADDS the four checksum-verified local wheels as candidates;
     # the default PyPI index stays enabled so third-party dependencies resolve.
     # Never use --no-index (it would make transitive deps unresolvable).
-    # --force makes re-runs idempotent.
+    # Since #934 every install builds in a directory of its own that did not
+    # exist before (Step 5a below); --force is what lets the add-back further
+    # down install into that same new directory again.
     #
     # --python IS THE INTERPRETER GATE (#263). `uv tool install` consults
     # NEITHER .python-version (3.12) NOR uv.lock; it resolves an interpreter
@@ -384,18 +401,402 @@ try {
     # `uv tool install --force` rebuilds the tool environment from its
     # uv-receipt.toml, and an extension `aelix extension install` put there with
     # `uv pip install` is not in it, so a re-run of this script used to delete
-    # every extension. Before the reinstall the current environment's OWN python
-    # reads what it holds (carry.py below, `collect`); the reinstall takes it as
+    # every extension. Before the install the current environment's OWN python
+    # reads what it holds (carry.py below, `collect`); the install takes it as
     # --with-requirements, so it lands in the new receipt; the NEW environment's
     # python (`check`) keeps an extension only when the bytes of its files hash as
-    # before. When the reinstall fails with them, aelix is installed alone and they
+    # before. When the install fails with them, aelix is installed alone and they
     # are added back one at a time, so one extension uv cannot install with this
     # release leaves the others in; each one left out is named. An extension never
-    # fails the update.
+    # fails the update. Since #934 every one of those installs goes into the NEW
+    # version directory (Step 5a), and the current environment is only read.
+    #
+    # -- Step 5a: a new version beside the running one (#934, ADR-0322) -----
+    # Until #934 this step ran `uv tool install --force` on the one tool
+    # environment, and uv (from 0.11.0) deletes that environment entry by entry
+    # before it builds the new one, with no rollback. A running aelix holds its
+    # launcher, python.exe and .pyd files, so the deletion stopped half-way with
+    # os error 5 or 32 and left neither version working (#934's table, Windows
+    # PowerShell 5.1 and uv 0.13.10). So the install never touches the
+    # environment that runs; an open session keeps its version until it is
+    # restarted:
+    #
+    # * each install builds a NEW directory, $vroot\<version> (or <version>.<k>,
+    #   the first k free) under %LOCALAPPDATA%\aelix\versions, with UV_TOOL_DIR
+    #   and UV_TOOL_BIN_DIR pointing into it;
+    # * the launcher in uv's tool bin (aelix.exe, a uv trampoline) is never
+    #   written once it exists: a running one cannot be deleted or renamed
+    #   (WinError 32, run 46427883479). It starts <uv tool dir>\aelix\Scripts\
+    #   python.exe, so that path becomes a junction, and the switch points the
+    #   junction at the new environment: a junction made beside it, the old one
+    #   removed with a non-recursive directory delete (the reparse point only,
+    #   never what it points at), the new one renamed into place (12 ms in run
+    #   46429387318). The trampoline resolves the junction each time it starts
+    #   (uv-trampoline bounce.rs, dunce::canonicalize), so a session runs from
+    #   the real path of its version and keeps it after a switch (same run);
+    # * only an environment whose own aelix.exe prints the version it was built
+    #   for is switched to;
+    # * a version directory, or a pre-#934 tool directory moved aside, is
+    #   deleted only when no process runs from it (Win32_Process ExecutablePath
+    #   under it); one that is in use stays for a later install;
+    # * one install at a time: a directory $vroot\.lock with the pid inside.
+    # A pre-#934 install (uv's tool path is a real directory) is moved aside and
+    # replaced by the junction when nothing runs from it. While something does,
+    # the new version waits beside it: $vroot\.pending names it, and a hidden
+    # waiter (powershell running $vroot\.waiter.ps1) makes the switch once the
+    # last of those processes has closed. With no launcher at all (a first
+    # install), uv's own install makes one with the default directories, and it
+    # is moved aside at once the same way.
+    $layoutSource = @'
+function Get-PathKind {
+    # 'none', 'link' (a junction or symlink, also one whose target is gone), 'dir' or 'file'.
+    param([string]$Path)
+    try { $a = [IO.File]::GetAttributes($Path) } catch { return 'none' }
+    if ($a -band [IO.FileAttributes]::ReparsePoint) { return 'link' }
+    if ($a -band [IO.FileAttributes]::Directory) { return 'dir' }
+    return 'file'
+}
+function Get-LinkTarget {
+    # Where the junction at $Path points, or '' when that cannot be read.
+    param([string]$Path)
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    $target = ''
+    if ($null -ne $item -and $item.PSObject.Properties['Target']) {
+        $target = [string](@($item.Target) | Where-Object { $_ } | Select-Object -First 1)
+    }
+    # A reparse point that is not a link (a cloud-files placeholder) has no target,
+    # and the cast above then gives $null (#934 review of round 3's fix, F1).
+    if (-not $target) { return '' }
+    if ($target.StartsWith('\??\')) { $target = $target.Substring(4) }
+    return $target
+}
+function New-DirLink {
+    param([string]$Path, [string]$Target)
+    if ([IO.Path]::DirectorySeparatorChar -eq '\') {
+        $ErrorActionPreference = 'Continue'
+        $PSNativeCommandUseErrorActionPreference = $false
+        $out = (& cmd /c mklink /J "$Path" "$Target" 2>&1 | Out-String)
+        if ($LASTEXITCODE -ne 0) { throw "mklink /J failed for $Path -> $Target`: $out" }
+    } else {
+        # Only tests take this arm: tests/packaging_gate runs this step under pwsh on Linux and macOS.
+        New-Item -ItemType SymbolicLink -Path $Path -Target $Target | Out-Null
+    }
+}
+function Set-ToolLink {
+    # Point the junction $ToolLink at $Target: a new junction beside it, the old one
+    # removed (the reparse point only), the new one renamed into place. When the
+    # rename fails, the old junction is put back before the error goes on.
+    param([string]$ToolLink, [string]$Target)
+    $staged = $ToolLink + '.switch-' + $PID
+    if ((Get-PathKind $staged) -eq 'link') { [IO.Directory]::Delete($staged) }
+    New-DirLink $staged $Target
+    $previous = ''
+    if ((Get-PathKind $ToolLink) -eq 'link') {
+        $previous = Get-LinkTarget $ToolLink
+        [IO.Directory]::Delete($ToolLink)
+    }
+    try {
+        [IO.Directory]::Move($staged, $ToolLink)
+    } catch {
+        if ($previous -and (Get-PathKind $ToolLink) -eq 'none') { New-DirLink $ToolLink $previous }
+        if ((Get-PathKind $staged) -eq 'link') { [IO.Directory]::Delete($staged) }
+        throw
+    }
+}
+function Get-FullDir {
+    # $Path as a full path with no trailing separator, for comparing directories
+    # case-insensitively (NTFS) however they were spelled; '' when it is not a path.
+    param([string]$Path)
+    if (-not $Path) { return '' }
+    try { return [IO.Path]::GetFullPath($Path).TrimEnd('\', '/') } catch { return '' }
+}
+function Test-LinkLeadsInto {
+    # True when uv's tool path $ToolLink (the junction, or the directory an install
+    # before #934 made) is $Dir or leads into it: what the launcher starts now, which
+    # no step here deletes, whatever its receipt says (#934 review). A junction whose
+    # target cannot be read could lead anywhere: true.
+    param([string]$ToolLink, [string]$Dir)
+    $kind = Get-PathKind $ToolLink
+    if ($kind -eq 'link') { $to = Get-LinkTarget $ToolLink } elseif ($kind -eq 'dir') { $to = $ToolLink } else { return $false }
+    $to = Get-FullDir $to
+    $d = Get-FullDir $Dir
+    if (-not $to -or -not $d) { return $true }
+    return ($to -ieq $d) -or $to.StartsWith($d + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)
+}
+function Test-LockOwned {
+    # The install lock under $VRoot still names this process: a run whose lock another
+    # install took over switches nothing and deletes nothing.
+    param([string]$VRoot)
+    $owner = ''
+    try { $owner = ([IO.File]::ReadAllText((Join-Path (Join-Path $VRoot '.lock') 'pid'))).Trim() } catch { $owner = '' }
+    return $owner -eq [string]$PID
+}
+function Get-ResolvedDir {
+    # $Dir with each junction or symbolic link on its way replaced by where it
+    # points; '' when it is not a path or a link on the way cannot be read. uv's
+    # trampoline starts python by its canonical path (ADR-0322 M4), so a session
+    # names its version this way when %LOCALAPPDATA% or a folder under it is
+    # reached through a junction (#934 review round 3).
+    param([string]$Dir)
+    $path = Get-FullDir $Dir
+    $sep = [IO.Path]::DirectorySeparatorChar
+    for ($hop = 0; $hop -lt 40; $hop++) {
+        if (-not $path) { return '' }
+        $root = [IO.Path]::GetPathRoot($path)
+        $parts = @($path.Substring($root.Length).Split([char[]]@('\', '/'), [StringSplitOptions]::RemoveEmptyEntries))
+        $at = $root.TrimEnd('\', '/')
+        $linked = $false
+        for ($i = 0; $i -lt $parts.Count; $i++) {
+            $at = $at + $sep + $parts[$i]
+            if ((Get-PathKind $at) -ne 'link') { continue }
+            $target = Get-LinkTarget $at
+            if (-not $target) { return '' }
+            if (-not [IO.Path]::IsPathRooted($target)) { $target = [IO.Path]::Combine([IO.Path]::GetDirectoryName($at), $target) }
+            $path = Get-FullDir ((@($target) + @($parts | Select-Object -Skip ($i + 1))) -join $sep)
+            $linked = $true
+            break
+        }
+        if (-not $linked) { return $path }
+    }
+    return ''
+}
+function Get-Holders {
+    # The processes whose executable is under $Dir, as written or with the links on
+    # its way resolved (Get-ResolvedDir), as 'pid path'. Throws when neither
+    # Win32_Process nor Get-Process lists any process (this one is always there),
+    # and every caller then counts $Dir as in use.
+    param([string]$Dir)
+    $sep = [IO.Path]::DirectorySeparatorChar
+    $full = [IO.Path]::GetFullPath($Dir).TrimEnd('\', '/')
+    $prefixes = @($full + $sep)
+    $real = Get-ResolvedDir $full
+    if ($real -and $real -ne $full) { $prefixes += ($real + $sep) }
+    $found = @()
+    $procs = $null
+    try { $procs = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop) } catch { $procs = $null }
+    if ($null -eq $procs) {
+        $listed = @(Get-Process -ErrorAction SilentlyContinue)
+        if ($listed.Count -eq 0) { throw 'cannot list the processes' }
+        $procs = @($listed | ForEach-Object {
+            $exe = ''
+            try { $exe = [string]$_.Path } catch { $exe = '' }
+            [pscustomobject]@{ ProcessId = $_.Id; ExecutablePath = $exe }
+        })
+    }
+    foreach ($p in $procs) {
+        $exe = [string]$p.ExecutablePath
+        if (-not $exe) { continue }
+        foreach ($prefix in $prefixes) {
+            if ($exe.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { $found += ([string]$p.ProcessId + ' ' + $exe); break }
+        }
+    }
+    return $found
+}
+function Test-Held {
+    # $Dir has a process running from it, or the processes cannot be listed.
+    param([string]$Dir)
+    try { return (@(Get-Holders $Dir).Count -gt 0) } catch { return $true }
+}
+function Read-LockOwner {
+    param([string]$Lock)
+    try { return ([IO.File]::ReadAllText((Join-Path $Lock 'pid'))).Trim() } catch { return '' }
+}
+function Test-PidAlive {
+    param([string]$Owner)
+    if ($Owner -notmatch '^[0-9]+$') { return $false }
+    return ($null -ne (Get-Process -Id ([int]$Owner) -ErrorAction SilentlyContinue))
+}
+function Enter-InstallLock {
+    # '' when this process now holds $VRoot\.lock; else the pid of the live install
+    # that holds it. A lock whose pid is gone is taken over: only while it still names
+    # that owner, and given back when what was moved names a live one (two installs
+    # that found one stale lock at once). Throws when $VRoot takes no lock at all
+    # (read-only, full) instead of trying forever.
+    param([string]$VRoot)
+    New-Item -ItemType Directory -Path $VRoot -Force | Out-Null
+    $lock = Join-Path $VRoot '.lock'
+    $tries = 0
+    $failed = 0
+    while ($true) {
+        $made = $false
+        $why = ''
+        try { New-Item -ItemType Directory -Path $lock -ErrorAction Stop | Out-Null; $made = $true } catch { $made = $false; $why = $_.Exception.Message }
+        if ($made) {
+            [IO.File]::WriteAllText((Join-Path $lock 'pid'), [string]$PID)
+            return ''
+        }
+        if ((Get-PathKind $lock) -eq 'none') {
+            # Not another install's lock: this directory takes none.
+            $failed += 1
+            if ($failed -ge 3) { throw "cannot create the install lock $lock`: $why" }
+            continue
+        }
+        $owner = Read-LockOwner $lock
+        if (Test-PidAlive $owner) { return $owner }
+        if (-not $owner -and $tries -lt 3) {
+            # Its owner may not have written its pid yet.
+            $tries += 1
+            Start-Sleep -Seconds 1
+            continue
+        }
+        if ((Read-LockOwner $lock) -ne $owner) { continue }
+        $stale = Join-Path $VRoot ('.lock-stale-' + $PID)
+        $moved = $false
+        try { [IO.Directory]::Move($lock, $stale); $moved = $true } catch { $moved = $false }
+        if (-not $moved) {
+            $failed += 1
+            if ($failed -ge 3) { throw "cannot take over the install lock $lock" }
+            Start-Sleep -Milliseconds 200
+            continue
+        }
+        $was = Read-LockOwner $stale
+        if ($was -ne $owner -and (Test-PidAlive $was)) {
+            if ((Get-PathKind $lock) -eq 'none') { try { [IO.Directory]::Move($stale, $lock) } catch { $null = $_ } }
+            return $was
+        }
+        Remove-Item -LiteralPath $stale -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+function Exit-InstallLock {
+    # Only a lock that still names this process: one another install took over is its.
+    param([string]$VRoot)
+    $lock = Join-Path $VRoot '.lock'
+    if ((Get-PathKind $lock) -eq 'dir' -and (Test-LockOwned $VRoot)) { Remove-Item -LiteralPath $lock -Recurse -Force -ErrorAction SilentlyContinue }
+}
+function Move-LegacyAside {
+    # Move the pre-#934 tool directory $ToolLink beside uv's tool directory (same
+    # volume, outside it, where `uv tool list` does not warn about it). '' when it
+    # cannot be moved yet (a process opened something in it).
+    param([string]$ToolLink, [string]$ParkRoot)
+    $parked = Join-Path $ParkRoot ('.aelix-legacy-' + [DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff') + '-' + $PID)
+    for ($i = 0; $i -lt 10; $i++) {
+        try { [IO.Directory]::Move($ToolLink, $parked); return $parked } catch { Start-Sleep -Milliseconds 500 }
+    }
+    return ''
+}
+function Remove-OldVersions {
+    # Delete each version directory under $VRoot not named in $Keep, and each
+    # pre-#934 tool directory moved aside under $ParkRoot, that uv's tool path
+    # $ToolLink does not lead into and no process runs from; while this process
+    # holds the lock.
+    param([string]$VRoot, [string]$ParkRoot, [string[]]$Keep = @(), [string]$ToolLink)
+    $dirs = @()
+    if ((Get-PathKind $VRoot) -eq 'dir') {
+        $dirs += @(Get-ChildItem -LiteralPath $VRoot -Directory -Force | Where-Object { -not $_.Name.StartsWith('.') -and $Keep -notcontains $_.Name })
+    }
+    if ((Get-PathKind $ParkRoot) -eq 'dir') {
+        $dirs += @(Get-ChildItem -LiteralPath $ParkRoot -Directory -Force -Filter '.aelix-legacy-*')
+    }
+    foreach ($d in $dirs) {
+        if ((Get-PathKind $d.FullName) -ne 'dir') { continue }
+        if (Test-LinkLeadsInto $ToolLink $d.FullName) { continue }
+        if (Test-Held $d.FullName) { continue }
+        if (-not (Test-LockOwned $VRoot)) { return }
+        try { Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction Stop } catch { continue }
+    }
+}
+function Start-SwitchWaiter {
+    # The hidden waiter that switches once nothing runs from the pre-#934 directory.
+    param([string]$Script, [string]$VRoot, [string]$ToolLink, [string]$ParkRoot)
+    $path = Join-Path $VRoot '.waiter.ps1'
+    [IO.File]::WriteAllText($path, $Script)
+    $quoted = @($path, $VRoot, $ToolLink, $ParkRoot) | ForEach-Object { '"' + $_ + '"' }
+    $shell = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
+    Start-Process -FilePath $shell -WindowStyle Hidden -ArgumentList (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File') + $quoted) | Out-Null
+}
+'@
+    $waiterMain = @'
+$VRoot = [string]$args[0]
+$ToolLink = [string]$args[1]
+$ParkRoot = [string]$args[2]
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+# #934 (ADR-0322): an install found aelix running from the pre-#934 directory
+# $ToolLink and left the new version beside it. Once nothing runs from that
+# directory any more, move it aside and point a junction at the version
+# $VRoot\.pending names, under the same lock an install takes.
+$log = Join-Path $VRoot '.waiter.log'
+$pending = Join-Path $VRoot '.pending'
+function Write-WaiterLog { param([string]$Message) Add-Content -LiteralPath $log -Value ((Get-Date).ToString('s') + ' ' + $Message) }
+$started = Get-Date
+# A move of the old directory that fails (a process holds a file in it without
+# running from it: a shell whose working directory is in it) is tried again after a
+# pause that doubles up to a minute, with the lock let go meanwhile; one log line
+# for each step of the pause, then one for every tenth failure (#934 review N4).
+$pause = 0
+$fails = 0
+try {
+    Write-WaiterLog "pid $PID waits until nothing runs from $ToolLink"
+    while ($true) {
+        if ($pause -gt 0) { Start-Sleep -Seconds $pause }
+        if (-not (Test-Path -LiteralPath $pending)) { Write-WaiterLog 'no switch is pending any more'; exit 0 }
+        if ((Get-PathKind $ToolLink) -ne 'dir') { Write-WaiterLog "$ToolLink is no longer a directory; an install switched it"; exit 0 }
+        $delay = 2
+        if (((Get-Date) - $started).TotalMinutes -gt 10) { $delay = 15 }
+        if (Test-Held $ToolLink) { Start-Sleep -Seconds $delay; continue }
+        $owner = Enter-InstallLock $VRoot
+        if ($owner) { Start-Sleep -Seconds $delay; continue }
+        try {
+            if (-not (Test-Path -LiteralPath $pending)) { exit 0 }
+            if ((Get-PathKind $ToolLink) -ne 'dir' -or (Test-Held $ToolLink)) { continue }
+            $name = ([IO.File]::ReadAllText($pending)).Trim()
+            $target = Join-Path (Join-Path $VRoot $name) 'aelix'
+            if (-not (Test-Path -LiteralPath (Join-Path $target 'uv-receipt.toml'))) {
+                Write-WaiterLog "the pending version $name is gone; nothing to switch to"
+                Remove-Item -LiteralPath $pending -Force
+                exit 1
+            }
+            $parked = Move-LegacyAside $ToolLink $ParkRoot
+            if (-not $parked) {
+                $fails += 1
+                $next = [Math]::Min(60, [Math]::Max(2, $pause * 2))
+                if ($next -ne $pause -or $fails % 10 -eq 0) { Write-WaiterLog "could not move $ToolLink aside (failure $fails); the next try in $next s" }
+                $pause = $next
+                continue
+            }
+            try {
+                Set-ToolLink $ToolLink $target
+            } catch {
+                # Put the directory back where its launcher looks, and stop: the next
+                # run of the install line tries again.
+                [IO.Directory]::Move($parked, $ToolLink)
+                throw
+            }
+            Remove-Item -LiteralPath $pending -Force
+            Write-WaiterLog "switched: $ToolLink -> $target; the old directory moved to $parked"
+            Remove-OldVersions $VRoot $ParkRoot @($name) -ToolLink $ToolLink
+            Write-WaiterLog 'done'
+            exit 0
+        } finally {
+            Exit-InstallLock $VRoot
+        }
+    }
+} catch {
+    Write-WaiterLog ('stopped: ' + $_)
+    exit 1
+}
+'@
+    . ([ScriptBlock]::Create($layoutSource))
+
     function Install-Aelix {
-        param([string[]]$Extra = @())
-        Invoke-Native {
-            & uv tool install --force --find-links $tmp --python $AelixPython $target @Extra
+        # Into the new version directory, with its own launcher directory on PATH
+        # for this call only (uv warns when its bin directory is not on PATH).
+        # -Legacy: uv's default directories, for the launcher a first install needs.
+        param([string[]]$Extra = @(), [switch]$Legacy)
+        $saved = @($env:UV_TOOL_DIR, $env:UV_TOOL_BIN_DIR, $env:PATH)
+        try {
+            if (-not $Legacy) {
+                $env:UV_TOOL_DIR = $newRoot
+                $env:UV_TOOL_BIN_DIR = Join-Path $newRoot 'bin'
+                $env:PATH = (Join-Path $newRoot 'bin') + [IO.Path]::PathSeparator + $saved[2]
+            }
+            Invoke-Native {
+                & uv tool install --force --find-links $tmp --python $AelixPython $target @Extra
+            }
+        } finally {
+            $env:UV_TOOL_DIR = $saved[0]
+            $env:UV_TOOL_BIN_DIR = $saved[1]
+            $env:PATH = $saved[2]
         }
     }
     # Every native program here is read by its $LASTEXITCODE. With pwsh 7.3+'s
@@ -421,7 +822,18 @@ try {
         param([string]$Path, [string[]]$Lines = @())
         [System.IO.File]::WriteAllText($Path, ((@($Lines) | ForEach-Object { "$_`n" }) -join ''))
     }
-    $installFailed = "uv tool install failed for '$target' (interpreter request: '$AelixPython'). If uv reported no interpreter for that range, this machine has none inside it and managed downloads are off (UV_PYTHON_DOWNLOADS=never): install one, or set AELIX_PYTHON -- but read Step 5 first: a release up to 0.1.0b2 pins openai<2.0, which dies mid-turn on 3.14 (#262)."
+    # uv could not build the new version. The interpreter hint only when no
+    # interpreter inside the request is installed here (#934): it used to follow
+    # every failure, os error 5 included, and point away from the cause.
+    function Stop-InstallFailed {
+        $ErrorActionPreference = 'Continue'
+        $why = "uv tool install failed for '$target' (interpreter request: '$AelixPython'); uv's message is above."
+        Invoke-Native { & uv python find $AelixPython 2>$null } | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            $why += " No Python inside that request is installed here, and uv did not download one (managed downloads off with UV_PYTHON_DOWNLOADS=never, or no network): install one, or set AELIX_PYTHON -- but read Step 5 first: a release up to 0.1.0b2 pins openai<2.0, which dies mid-turn on 3.14 (#262)."
+        }
+        Stop-WithError "$why $(Get-Unchanged)"
+    }
     $carryDir = Join-Path $tmp 'carry'
     New-Item -ItemType Directory -Path $carryDir -Force | Out-Null
     $carryPy = Join-Path $tmp 'carry.py'
@@ -994,20 +1406,85 @@ if __name__ == "__main__":
             if ($LASTEXITCODE -eq 0) { return }
         }
         Install-Aelix
-        if ($LASTEXITCODE -ne 0) { Stop-WithError $installFailed }
+        if ($LASTEXITCODE -ne 0) { Stop-InstallFailed }
         Write-NotCarried $inFile
         Write-Lines $inFile @()
     }
 
-    $envDir = $null
+    # -- the layout this install starts from (#934) --
     $toolDir = (Invoke-Native { & uv tool dir } | Out-String).Trim()
-    if ($LASTEXITCODE -eq 0 -and $toolDir -and (Test-Path -LiteralPath (Join-Path $toolDir 'aelix\uv-receipt.toml'))) {
-        $envDir = Join-Path $toolDir 'aelix'
+    if ($LASTEXITCODE -ne 0 -or -not $toolDir) { Stop-WithError "'uv tool dir' failed, so this installer cannot tell where aelix is installed." }
+    $binDir = (Invoke-Native { & uv tool dir --bin } | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $binDir) { Stop-WithError "'uv tool dir --bin' failed, so this installer cannot tell where the aelix launcher goes." }
+    $toolLink = Join-Path $toolDir 'aelix'
+    $parkRoot = Split-Path -Parent $toolDir
+    $launcher = Join-Path $binDir 'aelix.exe'
+    $localData = [string]$env:LOCALAPPDATA
+    if (-not $localData) { Stop-WithError 'LOCALAPPDATA is not set, so there is no place to keep the aelix versions.' }
+    # One spelling of the versions directory (a full path, no trailing separator),
+    # which the comparisons below treat case-insensitively (#934 review).
+    $vroot = Get-FullDir (Join-Path $localData 'aelix\versions')
+    $pendingFile = Join-Path $vroot '.pending'
+    # The environment aelix runs from now: the junction's target, or the real
+    # directory an install before #934 made. One without a uv-receipt.toml is not
+    # read as an aelix install (#934's failure left some half deleted); nothing here
+    # deletes it either way (Test-LinkLeadsInto).
+    function Read-CurrentLayout {
+        $kind = Get-PathKind $toolLink
+        $dir = $null
+        $at = ''
+        if ($kind -eq 'link') { $at = Get-LinkTarget $toolLink } elseif ($kind -eq 'dir') { $at = $toolLink }
+        if ($at -and (Test-Path -LiteralPath (Join-Path $at 'uv-receipt.toml'))) { $dir = $at }
+        $ver = ''
+        if ($dir) {
+            $info = @(Get-ChildItem -LiteralPath (Join-Path $dir 'Lib\site-packages') -Directory -Filter 'aelix-*.dist-info' -ErrorAction SilentlyContinue)
+            if ($info.Count -gt 0) { $ver = $info[0].Name.Substring(6, $info[0].Name.Length - 6 - '.dist-info'.Length) }
+        }
+        return [pscustomobject]@{ Kind = $kind; Env = $dir; Version = $ver }
     }
+    $layout = Read-CurrentLayout
+    $toolKind = $layout.Kind
+    $envDir = $layout.Env
+    $curVersion = $layout.Version
+    function Get-Unchanged {
+        if ($curVersion) { return "aelix $curVersion is still installed and unchanged." }
+        if ($envDir -or $toolKind -ne 'none') { return 'The aelix installed before is still installed and unchanged.' }
+        return 'Nothing was installed.'
+    }
+    $owner = ''
+    try { $owner = Enter-InstallLock $vroot } catch { Stop-WithError "$($_.Exception.Message). $(Get-Unchanged)" }
+    if ($owner) {
+        Stop-WithError "another aelix install is running (pid $owner); run this line again when it has finished (if none is, remove $vroot\.lock). $(Get-Unchanged)"
+    }
+    $lockHeld = $vroot
+    # Read again under the lock: an install (or the waiter) that switched while this
+    # one waited for the lock is the current one (#934 review).
+    $layout = Read-CurrentLayout
+    $toolKind = $layout.Kind
+    $envDir = $layout.Env
+    $curVersion = $layout.Version
+    $newName = $version
+    $k = 0
+    # New-Item picks the name, so two installs never build in one directory.
+    while ($true) {
+        try { New-Item -ItemType Directory -Path (Join-Path $vroot $newName) -ErrorAction Stop | Out-Null; break } catch {
+            if ((Get-PathKind (Join-Path $vroot $newName)) -eq 'none') { Stop-WithError "cannot create $(Join-Path $vroot $newName): $($_.Exception.Message). $(Get-Unchanged)" }
+        }
+        $k += 1
+        $newName = "$version.$k"
+    }
+    $newRoot = Join-Path $vroot $newName
+    $newEnv = Join-Path $newRoot 'aelix'
+    Write-Log "installing into $newRoot; the aelix that runs now is not touched until the new one works."
+
     $carried = $false
     $unread = @()
     if ($envDir) {
         $envPython = Join-Path $envDir 'Scripts\python.exe'
+        # A command printed for one left out names uv's tool path when it leads to
+        # this environment: after the switch it leads to the new one.
+        $shown = $envDir
+        if ($toolKind -eq 'link') { $shown = $toolLink }
         Write-Log "reading what the current aelix environment holds ($envDir)..."
         $runs = $false
         try {
@@ -1025,7 +1502,7 @@ if __name__ == "__main__":
         } else {
             $collected = 1
             try {
-                Invoke-Native { & $envPython -I $carryPy collect $envDir $carryDir }
+                Invoke-Native { & $envPython -I $carryPy collect $shown $carryDir }
                 $collected = $LASTEXITCODE
             } catch {
                 $collected = 1
@@ -1038,23 +1515,25 @@ if __name__ == "__main__":
             }
         }
     }
+    $newPython = Join-Path $newEnv 'Scripts\python.exe'
+    $newAelix = Join-Path $newEnv 'Scripts\aelix.exe'
     if (-not $carried) {
         Install-Aelix
-        if ($LASTEXITCODE -ne 0) { Stop-WithError $installFailed }
+        if ($LASTEXITCODE -ne 0) { Stop-InstallFailed }
     } else {
         Copy-Item -LiteralPath $withFile -Destination $inFile -Force
         Install-Aelix -Extra @('--with-requirements', $inFile)
         if ($LASTEXITCODE -ne 0) {
             [Console]::Error.WriteLine()  # uv's last message may not end its line
-            Write-Log 'the reinstall with the carried requirements failed; installing aelix alone, then adding them back one at a time.'
+            Write-Log 'the install with the carried requirements failed; installing aelix alone, then adding them back one at a time.'
             Install-Aelix
-            if ($LASTEXITCODE -ne 0) { Stop-WithError $installFailed }
+            if ($LASTEXITCODE -ne 0) { Stop-InstallFailed }
             Add-CarriedBack
         }
         if (Test-NonEmpty $inFile) {
             $check = 1
             try {
-                Invoke-Native { & $envPython -I $carryPy check $carryDir $inFile }
+                Invoke-Native { & $newPython -I $carryPy check $carryDir $inFile }
                 $check = $LASTEXITCODE
             } catch {
                 $check = 1
@@ -1064,7 +1543,7 @@ if __name__ == "__main__":
                 Write-Log 'reinstalling without what was taken out...'
                 if (-not (Test-NonEmpty $keptFile)) {
                     Install-Aelix
-                    if ($LASTEXITCODE -ne 0) { Stop-WithError $installFailed }
+                    if ($LASTEXITCODE -ne 0) { Stop-InstallFailed }
                     $carried = $false
                 } else {
                     Install-Aelix -Extra @('--with-requirements', $keptFile)
@@ -1072,7 +1551,7 @@ if __name__ == "__main__":
                         [Console]::Error.WriteLine()
                         Write-Log 'that reinstall failed; installing aelix with nothing carried over.'
                         Install-Aelix
-                        if ($LASTEXITCODE -ne 0) { Stop-WithError $installFailed }
+                        if ($LASTEXITCODE -ne 0) { Stop-InstallFailed }
                         Write-NotCarried $keptFile
                         $carried = $false
                     }
@@ -1080,7 +1559,7 @@ if __name__ == "__main__":
             } elseif ($check -ne 0) {
                 Write-Log "could not compare the carried extensions (exit $check); installing aelix with nothing carried over."
                 Install-Aelix
-                if ($LASTEXITCODE -ne 0) { Stop-WithError $installFailed }
+                if ($LASTEXITCODE -ne 0) { Stop-InstallFailed }
                 Write-NotCarried $inFile
                 $carried = $false
             }
@@ -1088,13 +1567,96 @@ if __name__ == "__main__":
             $carried = $false
         }
     }
+
+    # -- the switch (#934) --
+    # Only an environment whose own launcher exits 0 and prints the version it was
+    # built for on stdout takes over; up to here nothing the current aelix runs
+    # from changed.
+    function Get-NewVersionOutput {
+        # stdout and the exit code; stderr is not the answer (#934 review).
+        $ErrorActionPreference = 'Continue'
+        $out = ''
+        $code = 0
+        try {
+            $out = (Invoke-Native { & $newAelix --version 2>$null } | Out-String).Trim()
+            $code = $LASTEXITCODE
+        } catch {
+            $out = "($($_.Exception.Message))"
+            $code = -1
+        }
+        return @($out, $code)
+    }
+    $got, $gotCode = Get-NewVersionOutput
+    if ($gotCode -ne 0 -or $got -cne $version) {
+        $said = "printed '$got'"
+        if ($gotCode -ne 0) { $said = "exited $gotCode (stdout '$got')" }
+        Stop-WithError "the new aelix in $newEnv $said for --version, not $version, so aelix was not switched to it. $(Get-Unchanged)"
+    }
+    if (-not (Test-LockOwned $vroot)) {
+        Stop-WithError "another aelix install took over the install lock (pid $(Read-LockOwner (Join-Path $vroot '.lock'))) while this one built, so this one did not switch aelix. $(Get-Unchanged)"
+    }
+    $open = @()
+    $listed = $true
+    if ($envDir) { try { $open = @(Get-Holders $envDir) } catch { $listed = $false } }
+    # Processes that cannot be listed count as running.
+    $held = ($open.Count -gt 0) -or -not $listed
+    $openText = "the $($open.Count) open aelix process(es)"
+    if (-not $listed) { $openText = 'the open aelix processes (this installer could not list them)' }
+    $hasLauncher = (Get-PathKind $launcher) -eq 'file'
+    $pendingNow = $false
+    if ($toolKind -eq 'dir' -and $held -and $hasLauncher) {
+        # The pre-#934 directory runs: the new version waits beside it.
+        [IO.File]::WriteAllText($pendingFile, $newName)
+        $switched = $true
+        $pendingNow = $true
+        Start-SwitchWaiter ($layoutSource + "`n" + $waiterMain) $vroot $toolLink $parkRoot
+    } elseif ($toolKind -eq 'dir' -and $held) {
+        Stop-WithError "there is no aelix launcher in $binDir, and $openText may still run from $toolLink. Close them and run this line again. $(Get-Unchanged)"
+    } else {
+        if (-not $hasLauncher) {
+            # A launcher is made once, by uv, with the default directories; it
+            # starts <uv tool dir>\aelix\Scripts\python.exe, the junction below.
+            if ($toolKind -eq 'link') { [IO.Directory]::Delete($toolLink) }
+            Write-Log 'making the aelix launcher (uv tool install with its default directories, once)...'
+            Install-Aelix -Legacy
+            if ($LASTEXITCODE -ne 0) { Stop-InstallFailed }
+            $toolKind = Get-PathKind $toolLink
+        }
+        $parked = ''
+        if ($toolKind -eq 'dir') {
+            $parked = Move-LegacyAside $toolLink $parkRoot
+            if (-not $parked) {
+                Stop-WithError "could not move $toolLink aside to make the switch; a process may have a file in it open. Run this line again. $(Get-Unchanged)"
+            }
+        }
+        $switching = $true
+        try {
+            Set-ToolLink $toolLink $newEnv
+        } catch {
+            $why = $_.Exception.Message
+            # The launcher starts what is at $toolLink: put back what was there.
+            if ($parked) { [IO.Directory]::Move($parked, $toolLink) }
+            Stop-WithError "could not point $toolLink at $newEnv`: $why. $(Get-Unchanged)"
+        }
+        $switched = $true
+        if (Test-Path -LiteralPath $pendingFile) { Remove-Item -LiteralPath $pendingFile -Force }
+    }
+    # After the switch, and only then (an earlier pass deleted old versions before
+    # the build, against "nothing outside the new directory changes until the
+    # switch"); it also takes away what a stopped install left half built.
+    Remove-OldVersions $vroot $parkRoot @($newName) -ToolLink $toolLink
+    if ($pendingNow) {
+        Write-Log "aelix $version is installed beside ${curVersion}, and takes over when $openText running $curVersion have closed; until then 'aelix' still starts $curVersion, in a new window too. If Windows restarts first, the next run of this line makes the switch."
+    } elseif ($open.Count -gt 0) {
+        Write-Log "aelix $version is installed. $($open.Count) open aelix process(es) keep running $curVersion until you restart them."
+    }
     if ($unread.Count -gt 0) {
         foreach ($name in $unread) {
             Write-Log "not carried: $name - the current environment could not be read"
         }
         $hasRestore = $false
         try {
-            Invoke-Native { & (Join-Path $envDir 'Scripts\aelix.exe') extension restore --help 2>$null } | Out-Null
+            Invoke-Native { & $newAelix extension restore --help 2>$null } | Out-Null
             $hasRestore = ($LASTEXITCODE -eq 0)
         } catch {
             $hasRestore = $false
@@ -1115,7 +1677,7 @@ if __name__ == "__main__":
         Write-Log "carried over: $names. Checking them with the new aelix:"
         $verify = 2
         try {
-            Invoke-Native { & (Join-Path $envDir 'Scripts\aelix.exe') extension verify }
+            Invoke-Native { & $newAelix extension verify }
             $verify = $LASTEXITCODE
         } catch {
             $verify = 2
@@ -1151,5 +1713,11 @@ if __name__ == "__main__":
     }
 }
 finally {
+    # Once this run has begun moving the junction, never a directory it already
+    # leads into: the switch can be made before $switched is set. A junction that
+    # led there before this run (left dangling, then this version pinned) does not
+    # keep a build the version check rejected (#934 review round 2).
+    if ($newRoot -and -not $switched -and (-not $switching -or -not (Test-LinkLeadsInto $toolLink $newRoot))) { Remove-Item -LiteralPath $newRoot -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($lockHeld) { Exit-InstallLock $lockHeld }
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }

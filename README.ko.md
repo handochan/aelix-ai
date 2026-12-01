@@ -77,7 +77,10 @@ CLI만 — POSIX에서만 됩니다), `AELIX_PYTHON`은 인터프리터를 요�
 `powershell -c "$env:VAR=…"`는 자식이 보기 전에 바깥 셸이 전개해 버립니다(pwsh 7.6에서
 측정). 각 플랫폼에서 실제로 되는 형태는 [시작하기
 가이드](docs/guides/getting-started.md#windows)에 있습니다. 업그레이드는 같은 줄을 다시
-실행하면 되고, `aelix extension install`로 설치한 확장은 새 환경으로 옮겨 담습니다.
+실행하면 됩니다. aelix가 실행 중이어도 됩니다: 릴리스마다 실행 중인 것 옆에 설치하고 실행이
+확인되면 전환하며(Windows에서 #934 이전 설치로부터 처음 넘어갈 때는 그 설치의 열린 세션이
+닫힌 뒤), 열린 세션은 재시작할 때까지 원래 버전으로 돕니다(#934,
+[ADR-0322](docs/decisions/0322-the-install-line-installs-beside-the-running-aelix-and-switches.md)). 그리고 `aelix extension install`로 설치한 확장은 새 환경으로 옮겨 담습니다.
 옮기지 못한 확장은 이름과 함께 알려 줍니다. 파일·엔트리 포인트·의존성이 전과 달라진
 확장에는 다시 설치하는 명령을, 출처가 사라진 확장에는 명령이 없는 이유를 붙이고, 새
 릴리스와 함께 uv가 설치하지 못한 확장은 uv 자체 메시지 바로 뒤에
@@ -85,7 +88,8 @@ CLI만 — POSIX에서만 됩니다), `AELIX_PYTHON`은 인터프리터를 요�
 왔을 수 있는 인덱스 설치에만 명령을 붙입니다(#926,
 [ADR-0321](docs/decisions/0321-an-aelix-reinstall-keeps-the-installed-extensions.md)).
 `PATH`에 잡히지 않을 때는 두 설치 스크립트 모두 안내만 하는 대신
-`uv tool update-shell`을 직접 실행합니다. 제거는 `uv tool uninstall aelix`입니다.
+`uv tool update-shell`을 직접 실행합니다. 제거 명령은 시작하기 가이드의 *Upgrading and
+uninstalling*에 있습니다. `uv tool uninstall aelix`로는 더 이상 제거되지 않습니다(ADR-0322).
 **`v0.1.0-beta.2`까지는 업그레이드를 그 줄로 하세요. `uv tool install aelix@latest`로
 하지 마세요** — uv가 직접 그 명령을 안내하지만, 그건 그 머신에서 가장 새 Python으로
 환경을 다시 만들고 beta.2에서 그건 3.14, 즉 턴 도중 크래시입니다(#262). 실측: 올바르게

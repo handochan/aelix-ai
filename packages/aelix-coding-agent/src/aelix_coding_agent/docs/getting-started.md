@@ -90,7 +90,9 @@ the third pass, so the last three run with it present (on macOS, Homebrew's
 `aelix` launcher is in uv's tool bin and is the `aelix` on `PATH`,
 `aelix --version` is the version the verified `SHA256SUMS` named, the
 interpreter and extras are the ones asked for — by default, the range the
-installed release is owed — and the download directory was removed. Each pass is one of those two forms with only the URL changed, to the
+installed release is owed — the launcher points into a version directory with
+uv's tool path a symlink to it (#934), and the download directory was removed.
+Two more passes run the line while an aelix session is open (the upgrade above). Each pass is one of those two forms with only the URL changed, to the
 **checked-out** script; the fetch from raw.githubusercontent.com is not part of that
 measurement, and neither is the `uv tool update-shell` branch — on these
 runners `aelix` is already on the script's own `PATH` when it finishes.
@@ -122,8 +124,35 @@ Extras:
 ### Upgrading and uninstalling
 
 Re-run the same `curl … | sh` line to upgrade: it resolves the newest release and
-re-runs the whole checksum-verified install, and `uv tool install --force` makes
-that idempotent.
+re-runs the whole checksum-verified install. **It works while aelix runs** (#934,
+[ADR-0322](https://github.com/handochan/aelix-ai/blob/main/docs/decisions/0322-the-install-line-installs-beside-the-running-aelix-and-switches.md)):
+each release is installed in a directory of its own,
+`${XDG_DATA_HOME:-~/.local/share}/aelix/versions/<version>`, and only once that
+copy's own `aelix --version` prints the release's version does the `aelix`
+launcher in uv's tool bin switch to it (a symlink straight to that version). A
+session that is open keeps running the version it started with until you restart
+it, and the installer says how many are open. An old version is deleted, by that
+install or a later one, once nothing runs from it (on macOS that includes a session
+on a framework-build Python, which names its version only in its environment:
+Homebrew's measured in CI, Apple's Command Line Tools' locally, python.org's read
+from CPython's source), and never before the new one is switched to. An install made before #934 is
+moved the same way; while one of its sessions is open its directory stays where it
+is and the next install moves it. One install runs at a time (a second one stops
+and names the first one's pid). If any step fails, the installed version is left
+as it was and the last line says so.
+
+Measured in CI's `install.sh e2e` jobs on ubuntu and macOS (probe run
+[46445947643](https://github.com/handochan/aelix-ai/actions/runs/46445947643) and,
+on the installers after review round 2,
+[46515923138](https://github.com/handochan/aelix-ai/actions/runs/46515923138)): from
+an install of `v0.1.0` made by the line before #934, with an aelix session open,
+the line exits 0, `aelix --version` prints the new release, and the open session
+still answers; a second install switches under a session of the new layout, which
+keeps running from its own version; after it closes, the next install deletes that
+version; and an install that fails keeps the installed version and nothing of its
+own. In run 46515923138 (and 46483062132 before it) the macOS job also holds a
+session on Homebrew's Python 3.14 through an install: its version stays while it
+runs, and the install after it closes deletes it.
 
 The extensions you installed with `aelix extension install` stay (#926,
 [ADR-0321](https://github.com/handochan/aelix-ai/blob/main/docs/decisions/0321-an-aelix-reinstall-keeps-the-installed-extensions.md)).
@@ -152,8 +181,12 @@ directory or file fails the same way again. If the current environment's
 Python no longer runs, the installer names its extensions from their files instead.
 The update goes ahead either way.
 
-`uv tool upgrade aelix` and a hand-typed `uv tool install --force aelix` keep only
-what the receipt names. From 0.1.1, `aelix extension list` names a recorded
+`uv tool upgrade aelix` exits 1 (above). A hand-typed `uv tool install --force
+aelix` keeps only what the receipt names, and it does not work in place any more:
+with uv 0.13.10 it replaced uv's tool-path symlink with a new directory of its own
+and pointed the launcher at that (measured on macOS); the next run of the install
+line takes that for an install made before #934 and moves it back into the
+versions (ADR-0322 M15). Use the install line instead. From 0.1.1, `aelix extension list` names a recorded
 extension that is not installed (`aelix extension verify` and `aelix status` say
 so in one line), `aelix extension restore` puts it back at its pinned commit or
 file hash, and an interactive start does that by itself before extensions load
@@ -190,9 +223,23 @@ in csh and tcsh. Until [#386](https://github.com/handochan/aelix-ai/issues/386)
 the notice printed `AELIX_VERSION=… curl … | sh`, the shape the knobs section
 above warns about, and that line reinstalled the newest release instead.
 
+To remove it again, delete the launcher, uv's tool path (a symlink) and the
+versions (CI's `install.sh e2e` jobs run these on those symlinks before their
+upgrade passes, and then find no `aelix` on `PATH`):
+
 ```bash
-uv tool uninstall aelix          # remove it again
+rm -f "$(uv tool dir --bin)/aelix"
+rm -rf "$(uv tool dir)/aelix" "${XDG_DATA_HOME:-$HOME/.local/share}/aelix"
 ```
+
+`uv tool uninstall aelix` is not enough any more (ADR-0322): uv 0.13.10 removes
+the symlink and `versions/<version>/bin/aelix`, the entry point the version's
+receipt names, beside its environment, and leaves the launcher and the environment
+`versions/<version>/aelix` it leads to (seen on macOS), so `aelix` still starts
+(on macOS, and on CI's ubuntu and macOS runners, run 46483062132), and uv 0.11.19
+empties the version behind the symlink and leaves the launcher pointing at it
+(macOS). `uv tool list` does not list aelix
+either: it lists no tool whose directory is a symlink (uv 0.11.19 and 0.13.10).
 
 If you are behind a shared IP (CI, corporate NAT), the anonymous GitHub API limit
 of 60 requests/hour can make the release lookup fail. Set `GITHUB_TOKEN`, or pin
@@ -241,7 +288,49 @@ inner shell, and on CI's Windows legs). The pin lives only in the inner
 One knob differs from POSIX: `AELIX_EXTRAS=` cannot select the bare CLI here.
 Assigning `''` to a Windows environment variable deletes it, so an empty value is
 indistinguishable from unset and falls back to `tui`. For the bare CLI, run
-`uv tool install --force --find-links <dir> aelix` yourself.
+`uv tool install --force --find-links <dir> aelix` yourself, with aelix closed. Over
+an install-line install a hand-typed `uv tool install --force` (measured as
+`uv tool install --force --with pip aelix`, uv 0.13.10, on CI's windows-latest)
+replaces the junction with a directory of its own; with an aelix session open it
+stops with `Failed to install entrypoint` (the running `aelix.exe`) and leaves a
+directory `uv tool list` calls malformed, although `aelix` still starts. The next run
+of the install line moves either back into the versions (ADR-0322 M15).
+
+**Upgrading while aelix runs** (#934,
+[ADR-0322](https://github.com/handochan/aelix-ai/blob/main/docs/decisions/0322-the-install-line-installs-beside-the-running-aelix-and-switches.md)).
+Re-run the install line; open aelix windows can stay open. Each release goes to
+`%LOCALAPPDATA%\aelix\versions\<version>`. The `aelix.exe` launcher is never
+rewritten once it exists (a running one cannot be replaced); it starts
+`<uv tool dir>\aelix\Scripts\python.exe`, and that path is a junction the
+installer points at the new version once its own `aelix --version` prints the
+release's version. An open session keeps running its version until you restart it.
+The first upgrade from an install made before #934 is the exception: while a
+session of that install is open, the new version waits beside it, `aelix` (in a
+new window too) still starts the old version, and a hidden waiter makes the switch
+when the last of those sessions closes; the installer says so. If Windows restarts
+first, the next run of the line makes the switch (read from the installer's code; no
+restart was measured). Measured in CI's
+`install.ps1 e2e` jobs under Windows PowerShell 5.1 and pwsh 7 (probe run
+[46445947643](https://github.com/handochan/aelix-ai/actions/runs/46445947643) and,
+on the installers after review round 2,
+[46515923138](https://github.com/handochan/aelix-ai/actions/runs/46515923138)):
+from an install of `v0.1.0` by the line before #934 with a session open, the line
+exited 0 and the switch waited; the session kept answering; once it closed, the
+waiter switched 0.28 to 2.36 s after it closed, across both shells in run
+46515923138 (bounds from the jobs' timestamps, the waiter log's one-second stamps and
+the moved directory's millisecond stamp). A session of the new layout kept answering
+while a second install switched the junction, and its `python.exe` stayed under its
+own version's directory.
+
+To remove it: `cmd /c rmdir "%APPDATA%\uv\tools\aelix"` (the junction only; use
+the directory `uv tool dir` prints if yours differs), then delete `aelix.exe` from
+the directory `uv tool dir --bin` prints and the folder `%LOCALAPPDATA%\aelix`
+(CI's `install.ps1 e2e` jobs do these three on the junction before their upgrade
+passes: `rmdir` left the versions' 7,532 entries as they were, and afterwards no
+`aelix` was found; runs 46483062132 and 46515923138). `uv tool uninstall aelix` (uv 0.13.10) removes
+the junction and leaves `aelix.exe` and the version (CI, same run), so nothing is
+freed, and `aelix` then stops with `uv trampoline failed to canonicalize script
+path`.
 
 **What is measured, and by whom.** CI runs the full test suite on
 `windows-latest` under Python 3.11, 3.12, 3.13 and 3.14, and a red leg fails the run on every branch;

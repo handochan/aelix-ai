@@ -2,6 +2,12 @@
 
 Status: Accepted (2026-11-26, #926; D1, D2, D3, D4 and D5 amended the same day after the
 first review round, and again after the second; D1, D3, D4 and D5 after the third).
+Amended 2026-11-30 (#934, ADR-0322): D1's installs no longer rebuild the environment
+that runs. `collect` still reads the current environment with its own python; every
+install of the carry goes into a new version directory, and `check`, `extension
+verify` and `extension restore --help` run on that new environment, which aelix
+switches to only after its own `aelix --version` prints the release's version. A
+failure leaves the current version as it was and says so.
 Date: 2026-11-26
 Issue: [#926](https://github.com/handochan/aelix-ai/issues/926)
 Amends: ADR-0186 (install records are also the restore ledger) and ADR-0187 (pins gate a restore).

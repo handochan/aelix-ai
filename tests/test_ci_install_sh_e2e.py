@@ -268,7 +268,12 @@ def _write_exe(path: Path, body: str) -> None:
 
 
 class _Box:
-    """A stub of what install.sh leaves behind: uv, gh, curl, the tool env."""
+    """A stub of what install.sh leaves behind: uv, gh, curl, the tool env.
+
+    Since #934 (ADR-0322) the environment is a version directory under
+    ``$HOME/.local/share/aelix/versions`` (``child_env`` makes ``root`` the
+    HOME), the launcher in uv's tool bin is a symlink to that environment's own
+    script, and uv's tool path is a symlink to the environment."""
 
     def __init__(self, root: Path, *, release: str = _VERSION) -> None:
         self.root = root
@@ -276,7 +281,13 @@ class _Box:
         self.stub_bin = root / "stubs"
         self.tool_dir = root / "tools"
         self.bin_dir = root / "toolbin"
-        self.env_dir = self.tool_dir / "aelix"
+        self.vroot = root / ".local" / "share" / "aelix" / "versions"
+        self.env_dir = self.vroot / release / "aelix"
+        self.env_dir.mkdir(parents=True)
+        self.bin_dir.mkdir(parents=True)
+        (self.bin_dir / "aelix").symlink_to(self.env_dir / "bin" / "aelix")
+        self.tool_dir.mkdir(parents=True)
+        (self.tool_dir / "aelix").symlink_to(self.env_dir)
         self.state = root / "state"
         self.state.mkdir(parents=True)
         # Post-condition 4 asks `mktemp -d` where install.sh's download dir
@@ -289,14 +300,14 @@ class _Box:
         self.temp_root.mkdir()
         real_mktemp = shutil.which("mktemp") or "/usr/bin/mktemp"
         _write_exe(self.stub_bin / "mktemp", f'exec "{real_mktemp}" -d "{self.temp_root}/tmp.XXXXXXXX"\n')
-        self._req = ""
+        self._tui = True
+        self._listed = release
         self._python_line = ""
         _write_exe(
             self.stub_bin / "uv",
             f'case "$*" in\n'
             f'  "tool dir") echo "{self.tool_dir}" ;;\n'
             f'  "tool dir --bin") echo "{self.bin_dir}" ;;\n'
-            f'  "tool list") printf \'aelix v%s\\n- aelix\\n\' "$(cat "{root}/listed")" ;;\n'
             f'  *) exit 2 ;;\n'
             f'esac\n',
         )
@@ -309,10 +320,12 @@ class _Box:
         self.set_extras(tui=True)
 
     def set_version(self, version: str, *, listed: str | None = None) -> None:
-        """``aelix --version`` prints ``version``; ``uv tool list`` reports ``listed`` (default: the same)."""
+        """``aelix --version`` prints ``version``; uv's receipt pins ``listed`` (default: the same)."""
 
-        _write_exe(self.bin_dir / "aelix", f"echo {version}\n")
-        (self.root / "listed").write_text(version if listed is None else listed, encoding="utf-8")
+        _write_exe(self.env_dir / "bin" / "aelix", f"echo {version}\n")
+        self._listed = version if listed is None else listed
+        if (self.env_dir / "uv-receipt.toml").exists():
+            self._write_receipt()
 
     def set_python(self, version_info: str, recorded: str) -> None:
         self.env_dir.mkdir(parents=True, exist_ok=True)
@@ -323,17 +336,18 @@ class _Box:
         self._write_receipt()
 
     def set_extras(self, *, tui: bool, importable: bool | None = None) -> None:
-        self._req = (
-            f'requirements = [{{ name = "aelix", extras = ["tui"], specifier = "=={self.release}" }}]\n'
-            if tui
-            else f'requirements = [{{ name = "aelix", specifier = "=={self.release}" }}]\n'
-        )
+        self._tui = tui
         importable = tui if importable is None else importable
         _write_exe(self.env_dir / "bin" / "python", "exit 0\n" if importable else "exit 1\n")
         self._write_receipt()
 
     def _write_receipt(self) -> None:
-        (self.env_dir / "uv-receipt.toml").write_text("[tool]\n" + self._req + self._python_line, encoding="utf-8")
+        req = (
+            f'requirements = [{{ name = "aelix", extras = ["tui"], specifier = "=={self._listed}" }}]\n'
+            if self._tui
+            else f'requirements = [{{ name = "aelix", specifier = "=={self._listed}" }}]\n'
+        )
+        (self.env_dir / "uv-receipt.toml").write_text("[tool]\n" + req + self._python_line, encoding="utf-8")
 
     def run(self, shell: str, *, path_head: list[Path] | None = None, **knobs: str) -> subprocess.CompletedProcess[str]:
         path = os.pathsep.join(str(p) for p in [*(path_head or []), self.stub_bin, self.bin_dir]) + os.pathsep + "/usr/bin:/bin"
@@ -386,7 +400,7 @@ def test_each_post_condition_fires(tmp_path: Path, shell: str) -> None:
     box.set_version("0.1.0b1", listed=_VERSION)
     assert _failed(box.run(shell), "2")
 
-    # ... then uv's own record (`uv tool list`), with `--version` agreeing.
+    # ... then uv's own record (the receipt's pin), with `--version` agreeing.
     box = _Box(tmp_path / "p2b")
     box.set_version(_VERSION, listed="0.1.0b1")
     assert _failed(box.run(shell), "2")
@@ -441,6 +455,36 @@ def test_each_post_condition_fires(tmp_path: Path, shell: str) -> None:
     box = _Box(tmp_path / "p3g")
     box.set_extras(tui=False, importable=True)
     assert _failed(box.run(shell), "3")
+
+    # (L) #934's layout, each part made false alone: the launcher is a copy, not
+    # a symlink into the versions ...
+    box = _Box(tmp_path / "pL1")
+    (box.bin_dir / "aelix").unlink()
+    _write_exe(box.bin_dir / "aelix", f"echo {_VERSION}\n")
+    assert _failed(box.run(shell), "L")
+
+    # ... it points into uv's tool path instead of a version directory ...
+    box = _Box(tmp_path / "pL2")
+    (box.bin_dir / "aelix").unlink()
+    (box.bin_dir / "aelix").symlink_to(box.tool_dir / "aelix" / "bin" / "aelix")
+    assert _failed(box.run(shell), "L")
+
+    # ... uv's tool path is a real directory although no session held it ...
+    box = _Box(tmp_path / "pL3")
+    (box.tool_dir / "aelix").unlink()
+    (box.tool_dir / "aelix").mkdir()
+    assert _failed(box.run(shell), "L")
+    # (the pass that names a held pre-#934 directory accepts exactly that)
+    assert box.run(shell, E2E_EXPECT_LEGACY_HELD="1").returncode == 0
+
+    # ... or a symlink to another version than the launcher runs.
+    box = _Box(tmp_path / "pL4")
+    (box.tool_dir / "aelix").unlink()
+    (box.tool_dir / "aelix").symlink_to(box.vroot / "other" / "aelix")
+    assert _failed(box.run(shell), "L")
+    # and a held pre-#934 pass whose tool path IS a symlink is wrong too
+    box = _Box(tmp_path / "pL5")
+    assert _failed(box.run(shell, E2E_EXPECT_LEGACY_HELD="1"), "L")
 
     # (0) the install step before this assert did nothing: the receipt is
     # older than the previous assert's marker.
@@ -579,3 +623,158 @@ def test_the_assert_script_is_posix_sh() -> None:
     code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
     for bashism in (r"\[\[ ", r"(?m)^\s*local ", r"\bfunction\s+\w+", r"\$'", r"<<<", r"\bpipefail\b"):
         assert not re.search(bashism, code), bashism
+
+
+# === #934: the upgrade runs while a session does (ADR-0322) =================
+
+#: The last commit whose installers rebuilt the tool environment in place: the
+#: upgrade passes start from an install it made, the layout every user has.
+PRE_934 = "b7859fbc435aab71405cb98ac46942fa57cf469b"
+SESSION = "e2e-session.py"
+
+
+def _upgrade_steps(steps: list[dict[str, Any]]) -> list[int]:
+    return [i for i, s in enumerate(steps) if str(s.get("name", "")).startswith("Upgrade (pass ")]
+
+
+def _before_and_after(steps: list[dict[str, Any]], i: int) -> tuple[str, str]:
+    """The run text of the steps before an upgrade pass (back to the previous
+    pass) and after its assert (up to the next pass)."""
+
+    passes = _upgrade_steps(steps)
+    prev = max([p for p in passes if p < i], default=0)
+    nxt = min([p for p in passes if p > i], default=len(steps))
+    before = "\n".join(str(s.get("run", "")) for s in steps[prev + 1 : i])
+    after = "\n".join(str(s.get("run", "")) for s in steps[i + 2 : nxt])
+    return before, after
+
+
+@pytest.mark.parametrize("job", ["install-sh-e2e", "install-ps1-e2e"])
+def test_each_upgrade_pass_runs_under_an_open_session_that_answers_after_it(job: str) -> None:
+    """The issue's first criterion: the line exits 0 while a session runs, and
+    that session handles new requests after it. Each pass is its own step with
+    its own assert, a session is started before it and asked after it."""
+
+    steps = _jobs()[job]["steps"]
+    passes = _upgrade_steps(steps)
+    assert len(passes) == 2, [steps[i]["name"] for i in passes]
+    for i in passes:
+        assert steps[i + 1]["name"].startswith("Assert what the script promised"), steps[i + 1]["name"]
+        before, after = _before_and_after(steps, i)
+        assert f"{SESSION}\" start" in before or f"{SESSION}\" start" in before.replace("'", '"'), (job, steps[i]["name"])
+        assert f'{SESSION}" ask' in after, (job, steps[i]["name"])
+    if job == "install-sh-e2e":
+        first, second = (steps[i] for i in passes)
+        readme = _readme_one_liner().replace(RAW_URL, FILE_URL)
+        assert first["run"].strip() == readme
+        assert second["run"].strip() == f"AELIX_VERSION=v0.1.0 {_guide_knob_form().replace(RAW_URL, FILE_URL)}"
+        for i in passes:
+            assert steps[i + 1]["run"].strip() == 'sh "$GITHUB_WORKSPACE/.github/scripts/assert-install-sh.sh"'
+            assert steps[i + 1]["env"]["E2E_ARM"] == steps[i]["name"][len("Upgrade (") : -1]
+            assert steps[i]["working-directory"] == steps[i + 1]["working-directory"] == "${{ runner.temp }}"
+        # The session of the install before #934 still ran during pass 7.
+        assert steps[passes[0] + 1]["env"].get("E2E_EXPECT_LEGACY_HELD") == "1"
+        assert steps[passes[1] + 1]["env"].get("E2E_EXPECT_TAG") == "v0.1.0"
+    else:
+        for i in passes:
+            assert steps[i]["run"].strip() == "Get-Content -Raw install.ps1 | Invoke-Expression"
+        # Windows: the switch waits for the session of the install before #934.
+        assert steps[passes[0] + 1]["env"].get("E2E_EXPECT_PENDING") == "1"
+        assert steps[passes[1]]["env"].get("AELIX_VERSION") == "v0.1.0"
+
+
+@pytest.mark.parametrize("job", ["install-sh-e2e", "install-ps1-e2e"])
+def test_the_upgrades_start_from_an_install_made_before_934(job: str) -> None:
+    steps = _jobs()[job]["steps"]
+    first = _upgrade_steps(steps)[0]
+    legacy = [s for s in steps[:first] if "before #934" in str(s.get("name", ""))]
+    assert len(legacy) == 1, [s.get("name") for s in steps[:first]]
+    assert legacy[0]["env"]["PRE_934"] == PRE_934
+    script = "install.sh" if job == "install-sh-e2e" else "install.ps1"
+    assert f"https://raw.githubusercontent.com/handochan/aelix-ai/$PRE_934/{script}" in legacy[0]["run"].replace(
+        "$env:PRE_934", "$PRE_934"
+    )
+
+
+@pytest.mark.parametrize("job", ["install-sh-e2e", "install-ps1-e2e"])
+def test_a_closed_session_s_version_is_deleted_and_a_failure_keeps_the_installed_one(job: str) -> None:
+    """The first criterion's second half (the version a session ran goes once it
+    ends) and the second criterion (a failure at any step leaves the installed
+    version running): both are steps of their own after the upgrade passes."""
+
+    steps = _jobs()[job]["steps"]
+    names = [str(s.get("name", "")) for s in steps]
+    last = _upgrade_steps(steps)[-1]
+    deleted = next(i for i, n in enumerate(names) if n.startswith("Upgrade while running: close it; the next install deletes"))
+    failed = next(i for i, n in enumerate(names) if n.startswith("Upgrade: a failed install keeps"))
+    assert last < deleted < failed
+    assert f"{SESSION}\" stop" in steps[deleted]["run"]
+    assert "AELIX_PYTHON" in steps[failed]["run"] and ">=3.9,<3.11" in steps[failed]["run"]
+
+
+def test_the_windows_job_checks_the_session_runs_from_its_version_and_waits_for_the_waiter() -> None:
+    """T5: a session started through the junction runs python.exe under its own
+    version directory (uv's trampoline resolves the junction), so a switch does
+    not move it. And the deferred switch is waited for, bounded, until the
+    waiter says it is done."""
+
+    steps = _jobs()["install-ps1-e2e"]["steps"]
+    runs = "\n".join(str(s.get("run", "")) for s in steps)
+    assert "$_.StartsWith($vroot + '\\', [StringComparison]::OrdinalIgnoreCase)" in runs
+    assert "$_.StartsWith($toolLink + '\\', [StringComparison]::OrdinalIgnoreCase)" in runs
+    waiter = next(s for s in steps if str(s.get("name", "")).startswith("Upgrade while running: close it; the waiter"))
+    assert "' done$'" in waiter["run"] and "for ($i = 0; $i -lt 60; $i++)" in waiter["run"]
+
+
+def test_the_macos_leg_holds_a_framework_python_session_through_an_upgrade() -> None:
+    """Review F1: on macOS a framework-build Python re-spawns itself as Python.app, so
+    a session's argv names no path under its version, and the version was deleted
+    under it. The macOS leg holds such a session (Homebrew's Python, which uv takes
+    before any managed interpreter is installed) through an install, asks it after,
+    and checks its version stays until it has closed. The step fails when the
+    session is not on a framework build, rather than passing without measuring."""
+
+    steps = _steps()
+    names = [str(s.get("name", "")) for s in steps]
+    i = names.index("Upgrade while running on a framework-build Python (macOS)")
+    step = steps[i]
+    assert step["if"] == "runner.os == 'macOS'"
+    assert not any("uv python install" in str(s.get("run", "")) for s in steps[:i]), "a managed interpreter first"
+    run = step["run"]
+    for verb in ("start", "ask", "stop"):
+        assert f'{SESSION}" {verb}' in run, verb
+    assert "*Python.app/Contents/MacOS/Python*) ;;" in run
+    assert run.count(f"curl -fsSL {FILE_URL} | sh") == 2
+    assert run.index(f'{SESSION}" ask') < run.index(f'{SESSION}" stop')
+    assert 'test -d "$version_dir/aelix/lib"' in run and 'if [ -e "$version_dir" ]' in run
+
+
+def _guide_block_after(marker: str) -> list[str]:
+    text = GUIDE.read_text(encoding="utf-8")
+    start = text.index("```", text.index(marker))
+    body = text[text.index("\n", start) + 1 : text.index("```", start + 3)]
+    return [ln.strip() for ln in body.splitlines() if ln.strip()]
+
+
+@pytest.mark.parametrize("job", ["install-sh-e2e", "install-ps1-e2e"])
+def test_the_guides_uninstall_runs_on_the_links_and_uv_tool_uninstall_comes_last(job: str) -> None:
+    """Review F7: the guide said CI ran its uninstall commands, but CI ran
+    `uv tool uninstall aelix` first, which had already removed the link they were
+    for. Now they run on the layout the passes left (asserted to be links first),
+    and what `uv tool uninstall` does is printed by the job's last step."""
+
+    steps = _jobs()[job]["steps"]
+    legacy = next(s for s in steps if "before #934" in str(s.get("name", "")))
+    run = legacy["run"]
+    assert "uv tool uninstall" not in "\n".join(ln for ln in run.splitlines() if not ln.strip().startswith("#"))
+    assert "uv tool uninstall aelix" in steps[-1]["run"]
+    if job == "install-sh-e2e":
+        lines = [ln.strip() for ln in run.splitlines()]
+        guide = _guide_block_after("To remove it again")
+        assert guide and all(ln in lines for ln in guide), guide
+        assert run.index('test -L "$launcher" && test -L "$tool_link"') < run.index(guide[0])
+        assert "command -v aelix" in run
+    else:
+        assert "[IO.FileAttributes]::ReparsePoint)) { Write-Host" in run
+        assert run.index("ReparsePoint") < run.index('& cmd /c rmdir "$toolLink"')
+        assert "if ($after -ne $before)" in run and "Get-Command aelix" in run
