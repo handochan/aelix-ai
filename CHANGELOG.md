@@ -89,6 +89,25 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
   link to one, and one made after the check, under sh and three pwsh modes); against
   `f13aa78f`'s installers all 12 fail.
 
+- **An extension the install line left out but that comes back anyway is named,
+  and judged (#936, ADR-0321 note of 2026-12-02).** One that the carry check took out
+  (its files, entry points or dependencies came out different), or that was left out
+  when the install with the carried set failed, is installed again when something
+  installed requires it (the release, another extension, a `--with` requirement of
+  uv's receipt). The line said it was taken out, or not carried, and when nothing else
+  was carried it skipped `aelix extension verify` too (#934's Codex review, uv
+  0.11.19: the replaced module in the final environment, no verdict). After the last
+  install a new `carry.py final` names each one that is there anyway, with whether it
+  is what was installed before, and the verify runs whenever the new environment has
+  an extension, carried or not; nothing in that step stops an install that has
+  switched (`install.ps1` had exited 1 after the switch when a directory stood where
+  the carry check writes its list). `tests/packaging_gate/test_install_carry.py` adds
+  49 rows (9 in-process, 40 Step 5 rows under sh and three pwsh modes); against
+  `f13aa78f`'s installers 44 fail. Of the 5 that pass, 4 put a directory where the
+  new step writes its list, which those installers never read, and the fifth is the
+  sh row of a directory where the carry check writes its list, which only
+  `install.ps1` stopped on.
+
 ## [0.1.1] - 2026-11-26
 
 Cut as the tag `v0.1.1` (distribution version `0.1.1`), a patch on 0.1.0: on

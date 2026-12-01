@@ -647,6 +647,10 @@ from urllib.request import url2pathname
 #     the files its RECORD lists hash as they did before and its entry points,
 #     Requires-Dist and Provides-Extra read as they did, so a carried name==version
 #     that an index answered with other files or other metadata is taken out.
+#   final <state dir> <carried requirements file>   on the NEW environment's python,
+#     after the last install: names each extension collect read that is there
+#     although it was not carried (something installed requires it), and lists every
+#     extension there, which decides whether `aelix extension verify` runs (#936).
 # Standard library only, Python 3.11+, ASCII only. install.sh and install.ps1 carry
 # the same copy; tests/packaging_gate/test_install_carry.py holds them equal.
 
@@ -1077,6 +1081,63 @@ def check(state, taken):
     return out
 
 
+def final(state, carried):
+    """After the last install (#936): an extension `collect` read that is in the new
+    environment although it was not carried came back because something installed
+    requires it (the release, another extension, a receipt requirement), and each one
+    is named, with whether it is what was installed before. present.txt lists every
+    extension the new environment has: they, not what was carried, decide whether
+    `aelix extension verify` runs."""
+    try:
+        with open(os.path.join(state, "expect.json"), encoding="utf-8") as fh:
+            expected = json.load(fh)
+    except FileNotFoundError:  # nothing was collected: a first install, or none to read
+        expected = {}
+    with open(carried, encoding="utf-8") as fh:
+        lines = set(fh.read().splitlines())
+    # The carried lines are collect's own, one per name (kept.txt): the one carried
+    # is skipped by its name's key, so the new environment's spelling of it does not
+    # matter (Codex round 1).
+    stayed = {item["key"] for line, item in expected.items() if line in lines}
+    installed = installed_dists()
+    for item in sorted(expected.values(), key=lambda it: it["key"]):
+        dist = installed.get(item["key"])
+        if item["key"] in stayed or dist is None:
+            continue
+        try:
+            now = str(dist.metadata["Name"]) + " " + str(dist.version)
+            same = str(dist.version) == item["label"].rsplit(" ", 1)[-1]
+        except Exception:
+            now, same = item["label"].rsplit(" ", 1)[0], False
+        if same and files_of(dist) == item["files"] and meta_of(dist) == item["meta"]:
+            say(now + " is in the new environment after all: something installed requires it, and"
+                " its files are the ones installed before")
+        else:
+            say(now + " is in the new environment although " + item["label"] + " was not carried:"
+                " something installed requires it, and it is not what was installed before (its"
+                " version, files, entry points or what it depends on differ)")
+    # Every distribution, not one per name: two of one name both count (Codex round 1).
+    # A walk that breaks lists nothing, so the verify runs on all of them.
+    present = []
+    for dist in importlib.metadata.distributions():
+        if not is_extension(dist):
+            continue
+        try:
+            names = dist.metadata.get_all("Name") or []
+            label = str(names[0]) + " " + str(dist.version) if names else None
+            first = canon(names[0]) if names else None
+        except Exception:
+            label = first = None
+        if label is None:
+            stem = stem_of(dist)
+            first = canon(stem.split("-", 1)[0])
+            label = stem.replace("-", " ", 1) if stem else "an extension"
+        if first not in FIRST_PARTY and label not in present:
+            present.append(label)
+    write_lines(os.path.join(state, "present.txt"), sorted(present))
+    return 0
+
+
 def main(argv):
     try:
         # A name the console cannot encode prints escaped (a cp1252 console on Windows).
@@ -1087,10 +1148,13 @@ def main(argv):
             return collect(argv[2], argv[3])
         if len(argv) == 4 and argv[1] == "check":
             return check(argv[2], argv[3])
+        if len(argv) == 4 and argv[1] == "final":
+            return final(argv[2], argv[3])
     except Exception as exc:
         say("carry.py " + argv[1] + " stopped: " + type(exc).__name__ + ": " + str(exc)[:200])
         return 1
-    print("usage: collect <tool env dir> <state dir> | check <state dir> <requirements file>")
+    print("usage: collect <tool env dir> <state dir> | check <state dir> <requirements file>"
+          " | final <state dir> <carried requirements file>")
     return 2
 
 
@@ -1302,12 +1366,49 @@ fi
 # The carried extensions are what was installed before, but no aelix pin check ran
 # on them here (ADR-0321): the new aelix's own import-free verdict says whether each
 # binds on this release. Its verdict is printed and the update is kept either way.
+# What the new environment holds decides whether it runs, not what was carried
+# (#936): an extension `check` took out, or one left out when an install failed,
+# comes back when something installed requires it (the release, another extension,
+# a receipt requirement). `final` names each one that did and lists every extension
+# there; when it cannot, the verify runs anyway. Nothing here stops an install that
+# has switched (Codex round 1: a kept.txt gone before the copy exited 1).
+_final=0
+if [ -n "$carried" ]; then
+  cp "$carry/kept.txt" "$carry/final-carried.txt" 2>/dev/null || _final=1
+else
+  (: > "$carry/final-carried.txt") 2>/dev/null || _final=1
+fi
+if [ "$_final" -eq 0 ]; then
+  "$new_env/bin/python" -I "$tmp/carry.py" final "$carry" "$carry/final-carried.txt" </dev/null || _final=$?
+fi
+_present=""
+if [ "$_final" -eq 0 ] && [ -f "$carry/present.txt" ]; then
+  _present="$(cat "$carry/present.txt" 2>/dev/null)" || _final=1
+fi
+_verify_all="every carried extension"
 if [ -n "$carried" ] && [ -s "$carry/extensions.txt" ]; then
   log "carried over: $(tr '\n' ',' < "$carry/extensions.txt" | sed 's/,$//; s/,/, /g'). Checking them with the new aelix:"
+  # The verify takes every extension there: one there that was not carried, or a
+  # list that could not be made, and the verdict is not about the carried ones only.
+  if [ "$_final" -ne 0 ]; then
+    _verify_all="every extension in the new environment"
+  elif [ -n "$_present" ] && printf '%s\n' "$_present" | grep -q -v -x -F -f "$carry/extensions.txt"; then
+    _verify_all="every extension in the new environment"
+  fi
+elif [ "$_final" -ne 0 ]; then
+  log "could not list the extensions in the new environment (exit $_final). Checking them with the new aelix:"
+  _verify_all="every extension in the new environment"
+elif [ -n "$_present" ]; then
+  log "the new environment has extensions this install did not carry over: $(printf '%s\n' "$_present" | tr '\n' ',' | sed 's/,$//; s/,/, /g'). Checking them with the new aelix:"
+  _verify_all="every extension in the new environment"
+else
+  _verify_all=""
+fi
+if [ -n "$_verify_all" ]; then
   _verify=0
   "$new_env/bin/aelix" extension verify </dev/null || _verify=$?
   case "$_verify" in
-    0) log "every carried extension binds on aelix $version." ;;
+    0) log "$_verify_all binds on aelix $version." ;;
     1) log "an extension above does not bind on aelix $version. The update is kept, and aelix leaves out what does not bind; 'aelix extension remove <name>' removes one." ;;
     *) log "'aelix extension verify' exited $_verify; run it again after the install to see each extension's verdict." ;;
   esac

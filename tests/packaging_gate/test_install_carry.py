@@ -199,6 +199,15 @@ class _Carry:
     def check(self, taken: Path | None = None) -> int:
         return int(self.ns["check"](str(self.state), str(taken or self.state / "with.txt")))
 
+    def final(self, *carried: str) -> tuple[int, list[str]]:
+        """``final`` with ``carried`` as the requirements that stayed: its exit code and
+        present.txt."""
+
+        path = self.state.parent / "final-carried.txt"
+        path.write_text("".join(c + "\n" for c in carried), encoding="utf-8")
+        code = int(self.ns["final"](str(self.state), str(path)))
+        return code, (self.state / "present.txt").read_text(encoding="utf-8").splitlines()
+
     def restore(self) -> list[str]:
         return (self.state / "restore.txt").read_text(encoding="utf-8").splitlines()
 
@@ -1206,10 +1215,20 @@ class _Step5:
         self.python = "ok"  # or "broken" (exits 1) or "missing"
         self.collect_code = 0
         self.check_code = 0
+        # #936: `final` lists the extensions the new environment has (present.txt),
+        # prints its own lines, and exits with final_code (present.txt unwritten then).
+        self.present_lines: list[str] = []
+        self.final_says: list[str] = []
+        self.final_code = 0
+        self.remove_kept_after_check = False  # kept.txt gone after check (Codex r1)
+        self.present_as_dir = False  # a directory where final writes present.txt
+        self.extensions_as_dir = False  # a directory where check wrote extensions.txt (verify r2)
         self.verify_code = 0
         self.restore_help_code = 0
         self.with_lines = ["acme-tools==1.2.0"]
         self.kept_lines: list[str] | None = None  # None: every requirement check was given
+        # What check names as carried extensions (extensions.txt); None: the kept lines.
+        self.extension_lines: list[str] | None = None
         self.dist_infos: dict[str, bool] = {}  # dist-info stem -> has [aelix.extensions]
         self.metadata: dict[str, str] = {}  # dist-info stem -> its METADATA text
         self.new_version = "0.1.1"  # what the new environment's `aelix --version` prints
@@ -1254,7 +1273,24 @@ class _Step5:
             f'    printf "{_printf(failed)}" > "$state/failed.txt"\n'
             f"    exit {self.collect_code} ;;\n"
             f'  check) state="$4"; cp "$5" "{self.took}"; echo "$0" >> "{self.root / "ran-check"}"; {kept}\n'
-            f'    cp "$state/kept.txt" "$state/extensions.txt"; exit {self.check_code} ;;\n'
+            + (
+                '    cp "$state/kept.txt" "$state/extensions.txt"'
+                if self.extension_lines is None
+                else f'    printf "{_printf(self.extension_lines)}" > "$state/extensions.txt"'
+            )
+            + ('; rm -f "$state/kept.txt"' if self.remove_kept_after_check else "")
+            + ('; rm -f "$state/extensions.txt"; mkdir "$state/extensions.txt"' if self.extensions_as_dir else "")
+            + f"; exit {self.check_code} ;;\n"
+            f'  final) state="$4"; cp "$5" "{self.root / "final-carried"}"; echo "$0" >> "{self.root / "ran-final"}"\n'
+            f'    printf "{_printf(self.final_says)}"\n'
+            + (
+                '    mkdir "$state/present.txt"\n'
+                if self.present_as_dir
+                else f'    printf "{_printf(self.present_lines)}" > "$state/present.txt"\n'
+                if self.final_code == 0
+                else ""
+            )
+            + f"    exit {self.final_code} ;;\n"
             f"esac\nexit 9\n"
         )
         aelix = (
@@ -1272,7 +1308,9 @@ class _Step5:
                 ("bin", "python", "aelix", "lib/python3.12/site-packages"),
                 ("Scripts", "python.exe", "aelix.exe", "Lib/site-packages"),
             ):
-                if self.python != "missing":
+                # "missing" is the CURRENT environment's python: a new environment
+                # that passed its --version check has one (verify r1 F1).
+                if self.python != "missing" or not current:
                     _exe(env / scripts / py, python)
                 _exe(env / scripts / launcher, aelix)
                 if not current:
@@ -1418,6 +1456,7 @@ def test_step5_dies_when_aelix_itself_cannot_install_with_nothing_to_carry(
 @pytest.mark.parametrize("shell", _SHELLS)
 def test_step5_carries_and_asks_the_new_aelix_for_its_verdict(tmp_path: Path, shell: str) -> None:
     box = _Step5(tmp_path, shell)
+    box.present_lines = ["acme-tools==1.2.0"]  # final lists what is there: the carried one
     result, calls = box.run(0)
     assert result.returncode == 0, result.stdout + result.stderr
     assert calls == [box.call("acme-tools==1.2.0")]
@@ -1425,6 +1464,7 @@ def test_step5_carries_and_asks_the_new_aelix_for_its_verdict(tmp_path: Path, sh
     assert "carried over: acme-tools==1.2.0. Checking them with the new aelix:" in result.stdout
     assert "verify ran: extension verify" in result.stdout
     assert "every carried extension binds on aelix 0.1.1." in result.stdout
+    assert "every extension in the new environment" not in result.stdout
 
 
 @pytest.mark.parametrize("shell", _SHELLS)
@@ -1692,3 +1732,336 @@ def test_step5_still_dies_when_aelix_itself_cannot_install(tmp_path: Path, shell
     assert result.returncode == 1
     assert "ERROR: uv tool install failed for 'aelix[tui]==0.1.1'" in result.stdout
     assert len(calls) == 2
+
+
+# #936: an extension check took out, or one left out when an install failed, comes
+# back when something installed requires it; the new environment decides the verify.
+
+
+def test_final_names_an_extension_check_took_out_that_came_back(
+    carry: _Carry, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """check took acme-tools out for other bytes and said so; the reinstall with the
+    rest pulled the same impostor in again as a dependency, and nothing said so."""
+
+    _dist(carry.site, "acme-tools", "1.2.0")
+    _dist(carry.site, "same-ext", "1.0.0")
+    carry.collect(capsys)
+    new = _new_site(carry, tmp_path)
+    _dist(new, "acme-tools", "1.2.0", body=b"import os  # not the reviewed code\n")
+    _dist(new, "same-ext", "1.0.0")
+    assert carry.check() == 3
+    capsys.readouterr()
+    code, present = carry.final("same-ext==1.0.0")
+    out = capsys.readouterr().out
+    assert code == 0
+    assert out == (
+        "aelix-install: acme-tools 1.2.0 is in the new environment although acme-tools 1.2.0 was not "
+        "carried: something installed requires it, and it is not what was installed before (its version, "
+        "files, entry points or what it depends on differ)\n"
+    )
+    assert present == ["acme-tools 1.2.0", "same-ext 1.0.0"]
+
+
+def test_final_says_when_one_that_came_back_is_what_was_installed_before(
+    carry: _Carry, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    _dist(carry.site, "lost-ext", "2.0.0")
+    carry.collect(capsys)
+    new = _new_site(carry, tmp_path)
+    assert carry.check() == 3  # missing from the first install
+    _dist(new, "lost-ext", "2.0.0")  # the reinstall brought it back as it was
+    capsys.readouterr()
+    code, present = carry.final()
+    assert code == 0
+    assert capsys.readouterr().out == (
+        "aelix-install: lost-ext 2.0.0 is in the new environment after all: something installed "
+        "requires it, and its files are the ones installed before\n"
+    )
+    assert present == ["lost-ext 2.0.0"]
+
+
+def test_final_names_another_version_a_failed_install_brought_in(
+    carry: _Carry, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """The release requires ext==2.0 and 1.0 was carried: the full set failed, aelix
+    alone brought 2.0 in, and the add-back named 1.0 as not carried; 2.0 was judged
+    by nothing."""
+
+    _dist(carry.site, "ext", "1.0")
+    carry.collect(capsys)
+    new = _new_site(carry, tmp_path)
+    _dist(new, "ext", "2.0")
+    code, present = carry.final()
+    assert code == 0
+    assert capsys.readouterr().out.startswith(
+        "aelix-install: ext 2.0 is in the new environment although ext 1.0 was not carried:"
+    )
+    assert present == ["ext 2.0"]
+
+
+def test_final_lists_every_extension_when_nothing_was_collected(
+    carry: _Carry, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """No collect (a first install): present.txt alone, aelix's own and plain
+    libraries left out (readable or not), one with an unreadable METADATA by its
+    directory, and two distributions of one name: the one with an entry point is
+    listed though one without comes first, and two with one are both listed."""
+
+    new = _new_site(carry, tmp_path)
+    early = tmp_path / "early" / "lib" / "python3" / "site-packages"
+    early.mkdir(parents=True)
+    carry.ns["importlib"].metadata.distributions = lambda: importlib.metadata.Distribution.discover(
+        path=[str(early), str(new)]
+    )
+    _dist(new, "dep-ext", "3.0")
+    _dist(new, "pip", "25.0", extension=False)
+    _dist(new, "aelix-coding-agent", "0.1.1")
+    _dist(new, "unread-ext", "1.0.0")
+    (new / "unread_ext-1.0.0.dist-info" / "METADATA").unlink()
+    _dist(new, "plain-lib", "1", extension=False)  # unreadable, and no extension
+    (new / "plain_lib-1.dist-info" / "METADATA").unlink()
+    _dist(new, "aelix-ai", "0.1.1")  # aelix's own, unreadable: never listed
+    (new / "aelix_ai-0.1.1.dist-info" / "METADATA").unlink()
+    # Two of one name, the one on the earlier path entry without an entry point
+    # (Codex round 1); the order is the path's, not the directory listing's.
+    _dist(early, "twin-ext", "1.0", extension=False)
+    _dist(new, "twin-ext", "2.0")
+    _dist(early, "both-ext", "1.0")
+    _dist(new, "both-ext", "2.0")
+    code, present = carry.final()
+    assert code == 0
+    assert capsys.readouterr().out == ""
+    assert present == ["both-ext 1.0", "both-ext 2.0", "dep-ext 3.0", "twin-ext 2.0", "unread_ext 1.0.0"]
+
+
+def test_final_is_quiet_about_one_that_stayed(
+    carry: _Carry, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    _dist(carry.site, "same-ext", "1.0.0")
+    carry.collect(capsys)
+    new = _new_site(carry, tmp_path)
+    _dist(new, "same-ext", "1.0.0")
+    assert carry.check() == 0
+    capsys.readouterr()
+    assert carry.final("same-ext==1.0.0") == (0, ["same-ext 1.0.0"])
+    assert capsys.readouterr().out == ""
+
+
+def test_final_is_quiet_about_one_taken_out_that_stayed_out(
+    carry: _Carry, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """Not carried and not in the new environment: nothing came back (verify r2 F4)."""
+
+    _dist(carry.site, "gone-ext", "2.0.0")
+    carry.collect(capsys)
+    _new_site(carry, tmp_path)
+    assert carry.check() == 3
+    capsys.readouterr()
+    assert carry.final() == (0, [])
+    assert capsys.readouterr().out == ""
+
+
+def test_main_runs_final(carry: _Carry, capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    (carry.state.parent / "none.txt").write_text("", encoding="utf-8")
+    assert carry.ns["main"](["carry.py", "final", str(carry.state), str(carry.state.parent / "none.txt")]) == 0
+    assert (carry.state / "present.txt").read_text(encoding="utf-8") == ""
+
+
+_CAME_BACK = (
+    "aelix-install: a-ext 1 is in the new environment although a-ext 1 was not carried: something "
+    "installed requires it, and it is not what was installed before (its version, files, entry points "
+    "or what it depends on differ)"
+)
+
+
+@pytest.mark.parametrize("shell", _SHELLS)
+def test_step5_judges_one_check_took_out_that_came_back(tmp_path: Path, shell: str) -> None:
+    """check kept nothing, so the bare reinstall ran and carried was emptied, and the
+    verify was skipped: the impostor the reinstall pulled in was judged by nothing."""
+
+    box = _Step5(tmp_path, shell)
+    box.with_lines = [_A]
+    box.check_code = 3
+    box.kept_lines = []
+    box.present_lines = ["a-ext 1"]
+    box.final_says = [_CAME_BACK]
+    result, calls = box.run(0, 0)
+    out = result.stdout
+    assert result.returncode == 0, out + result.stderr
+    assert calls[1] == box.call()
+    assert (tmp_path / "final-carried").read_text(encoding="utf-8") == ""
+    assert _CAME_BACK in out
+    assert (
+        "the new environment has extensions this install did not carry over: a-ext 1. Checking them "
+        "with the new aelix:"
+    ) in out
+    assert "verify ran: extension verify" in out
+    assert "every extension in the new environment binds on aelix 0.1.1." in out
+    assert out.index(_CAME_BACK) < out.index("verify ran")
+
+
+@pytest.mark.parametrize("shell", _SHELLS)
+def test_step5_judges_extensions_when_only_receipt_lines_were_carried(tmp_path: Path, shell: str) -> None:
+    """kept.txt held `pip` alone, so extensions.txt was empty and the verify skipped."""
+
+    box = _Step5(tmp_path, shell)
+    box.with_lines = ["pip", _A]
+    box.check_code = 3
+    box.kept_lines = ["pip"]
+    box.extension_lines = []
+    box.present_lines = ["a-ext 1"]
+    result, calls = box.run(0, 0)
+    out = result.stdout
+    assert result.returncode == 0, out + result.stderr
+    assert calls[1] == box.call("pip", file="kept.txt")
+    assert (tmp_path / "final-carried").read_text(encoding="utf-8") == "pip\n"
+    assert "the new environment has extensions this install did not carry over: a-ext 1." in out
+    assert "verify ran: extension verify" in out
+
+
+@pytest.mark.parametrize("shell", _SHELLS)
+def test_step5_judges_what_the_release_brought_in_after_a_failed_install(tmp_path: Path, shell: str) -> None:
+    """The one carried requirement failed with the release, aelix alone went in and
+    brought another version of it: nothing was carried, and it was judged by nothing."""
+
+    box = _Step5(tmp_path, shell)
+    box.with_lines = [_A]
+    box.present_lines = ["a-ext 2"]
+    result, calls = box.run(1, 0)
+    out = result.stdout
+    assert result.returncode == 0, out + result.stderr
+    assert calls == [box.call(_A), box.call()]
+    assert _failed(_A) in out
+    assert "the new environment has extensions this install did not carry over: a-ext 2." in out
+    assert "verify ran: extension verify" in out
+
+
+@pytest.mark.parametrize("shell", _SHELLS)
+def test_step5_says_every_extension_when_one_came_back_beside_the_carried(tmp_path: Path, shell: str) -> None:
+    box = _Step5(tmp_path, shell)
+    box.with_lines = [_A, _B]
+    box.check_code = 3
+    box.kept_lines = [_A]
+    box.present_lines = ["a-ext 1", "b-ext 1"]
+    result, calls = box.run(0, 0)
+    out = result.stdout
+    assert result.returncode == 0, out + result.stderr
+    assert calls[1] == box.call(_A, file="kept.txt")
+    assert (tmp_path / "final-carried").read_text(encoding="utf-8") == f"{_A}\n"
+    assert f"carried over: {_A}. Checking them with the new aelix:" in out
+    assert "every extension in the new environment binds on aelix 0.1.1." in out
+    assert "every carried extension binds" not in out
+
+
+@pytest.mark.parametrize("shell", _SHELLS)
+def test_step5_verifies_when_the_new_environment_cannot_be_listed(tmp_path: Path, shell: str) -> None:
+    box = _Step5(tmp_path, shell)
+    box.check_code = 3
+    box.kept_lines = []
+    box.final_code = 1
+    result, _ = box.run(0, 0)
+    out = result.stdout
+    assert result.returncode == 0, out + result.stderr
+    assert (
+        "could not list the extensions in the new environment (exit 1). Checking them with the new aelix:"
+    ) in out
+    assert "verify ran: extension verify" in out
+    assert "every extension in the new environment binds on aelix 0.1.1." in out
+
+
+@pytest.mark.parametrize("shell", _SHELLS)
+def test_step5_asks_the_new_environment_on_a_first_install_too(tmp_path: Path, shell: str) -> None:
+    box = _Step5(tmp_path, shell, existing=False)
+    result, _ = box.run(0)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (tmp_path / "ran-final").read_text(encoding="utf-8").count("\n") == 1
+    assert "verify ran" not in result.stdout
+    assert "Checking them" not in result.stdout
+
+
+def test_final_names_one_that_came_back_with_the_files_and_other_entry_points(
+    carry: _Carry, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """Codex #926 r2 M3's impostor shape, back as a dependency (verify r1 F3)."""
+
+    _dist(carry.site, "keep-ext", "1")
+    carry.collect(capsys)
+    new = _new_site(carry, tmp_path)
+    _dist(new, "keep-ext", "1", extension=False)
+    assert carry.check() == 3
+    capsys.readouterr()
+    assert carry.final() == (0, [])
+    assert "keep-ext 1 is in the new environment although keep-ext 1 was not carried" in (
+        capsys.readouterr().out
+    )
+
+
+def test_final_reads_a_name_spelt_another_way_as_the_same_one(
+    carry: _Carry, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """Same version and files, METADATA's Name spelt Acme_Tools (Codex round 1)."""
+
+    _dist(carry.site, "acme-tools", "1.0")
+    carry.collect(capsys)
+    new = _new_site(carry, tmp_path)
+    assert carry.check() == 3
+    _dist(new, "acme-tools", "1.0")
+    meta = new / "acme_tools-1.0.dist-info" / "METADATA"
+    meta.write_text(meta.read_text(encoding="utf-8").replace("Name: acme-tools", "Name: Acme_Tools"), encoding="utf-8")
+    capsys.readouterr()
+    assert carry.final() == (0, ["Acme_Tools 1.0"])
+    assert capsys.readouterr().out == (
+        "aelix-install: Acme_Tools 1.0 is in the new environment after all: something installed "
+        "requires it, and its files are the ones installed before\n"
+    )
+
+
+@pytest.mark.parametrize("shell", _SHELLS)
+def test_step5_says_every_extension_when_one_there_was_not_carried_at_an_equal_count(
+    tmp_path: Path, shell: str
+) -> None:
+    """Codex round 1: one carried, and the one there is another; the counts match."""
+
+    box = _Step5(tmp_path, shell)
+    box.with_lines = [_A]
+    box.present_lines = ["b-ext 1"]
+    result, _ = box.run(0)
+    out = result.stdout
+    assert result.returncode == 0, out + result.stderr
+    assert f"carried over: {_A}. Checking them with the new aelix:" in out
+    assert "every extension in the new environment binds on aelix 0.1.1." in out
+
+
+@pytest.mark.parametrize("how", ["kept-gone", "present-is-a-directory", "extensions-is-a-directory"])
+@pytest.mark.parametrize("shell", _SHELLS)
+def test_step5_a_report_that_cannot_be_made_does_not_stop_a_switched_install(
+    tmp_path: Path, shell: str, how: str
+) -> None:
+    """Codex round 1: kept.txt gone between the check and the copy for `final` exited
+    1 after the switch (base: 0), and a directory where present.txt goes threw in
+    install.ps1. Verify round 2: so did a directory where check wrote
+    extensions.txt, in install.ps1 only. The update stays and the verify runs."""
+
+    box = _Step5(tmp_path, shell)
+    box.with_lines = [_A]
+    if how == "kept-gone":
+        box.remove_kept_after_check = True
+    elif how == "present-is-a-directory":
+        box.present_as_dir = True
+    else:
+        box.extensions_as_dir = True
+    result, _ = box.run(0)
+    out = result.stdout
+    assert result.returncode == 0, out + result.stderr
+    if how == "extensions-is-a-directory":
+        # install.sh's own test of a directory's size differs by filesystem, so the
+        # sh row asserts the exit alone (it was 0 on f13aa78f as well).
+        if shell != "sh":
+            assert "carried over: . Checking them with the new aelix:" in out
+            assert "every extension in the new environment binds on aelix 0.1.1." in out
+        return
+    assert f"carried over: {_A}. Checking them with the new aelix:" in out
+    assert "verify ran: extension verify" in out
+    if how == "kept-gone":
+        assert "every extension in the new environment binds on aelix 0.1.1." in out
