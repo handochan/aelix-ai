@@ -28,6 +28,13 @@ If `aelix` is not on your `PATH` afterwards, the installer runs
 file, idempotently. It cannot fix the shell it is running in, so open a new
 terminal.
 
+The installer's last lines run the launcher it installed, in uv's tool bin
+(`uv tool dir --bin`), and print its version. If another `aelix` comes first on
+your `PATH` (an activated virtual environment's, or one pip or pipx installed),
+typing `aelix` in that shell starts that one. The installer names it and does not
+end with `done`; for an activated virtual environment it says to run `deactivate`,
+and otherwise to remove the other one or put uv's tool bin ahead of it (#937).
+
 Three environment variables configure it:
 
 - `AELIX_VERSION` — pin an exact release tag, copied from the
@@ -92,7 +99,11 @@ the third pass, so the last three run with it present (on macOS, Homebrew's
 interpreter and extras are the ones asked for — by default, the range the
 installed release is owed — the launcher points into a version directory with
 uv's tool path a symlink to it (#934), and the download directory was removed.
-Two more passes run the line while an aelix session is open (the upgrade above). Each pass is one of those two forms with only the URL changed, to the
+Two more passes run the line while an aelix session is open (the upgrade above),
+and another runs it twice: with uv's tool bin first on `PATH`, where the launcher's
+version line must be followed by `done`, and with an activated virtual
+environment's own `aelix` ahead of it, where it must be followed by the line that
+names that one, `deactivate` must be said, and `done` must not appear (#937). Each pass is one of those two forms with only the URL changed, to the
 **checked-out** script; the fetch from raw.githubusercontent.com is not part of that
 measurement, and neither is the `uv tool update-shell` branch — on these
 runners `aelix` is already on the script's own `PATH` when it finishes.

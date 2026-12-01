@@ -53,6 +53,28 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
   `uv tool list` no longer lists aelix, and `uv tool uninstall aelix` no longer
   removes it: the getting-started guide gives the commands that do.
 
+- **After an upgrade, the install line no longer reports another `aelix` as the one
+  it installed (#937).** When an `aelix` other than the launcher in uv's tool bin
+  came first on `PATH` (an activated virtual environment's, one pip or pipx
+  installed, an older copy in another directory), both installers' last check ran
+  that one: the line printed its version, then "done. 'aelix' is on your PATH.", and
+  `aelix` in that shell kept starting it while the launcher started the new release
+  (measured on macOS with `install.sh` at `e4753e62` run from a shell whose
+  activated `.venv` holds aelix 0.1.0b2: the line printed `0.1.0b2`, the launcher
+  `0.1.1`). The check now runs the launcher, and when another `aelix` comes first it
+  names that one and the launcher, says to run `deactivate` when it is in the active
+  virtual environment, and does not say "done"; a shell function or alias named
+  `aelix` is named as one. A `PATH` entry that reaches uv's tool bin through a link
+  or spells it in another case counts as uv's tool bin (on Linux and macOS so does
+  another link to the launcher), and a launcher or uv that does not start is said
+  without stopping an install that succeeded.
+  `tests/packaging_gate/test_install_step6.py` runs each installer's Step 6 (108
+  rows on macOS with pwsh, dash and bash; against `e4753e62`'s installers 84 fail,
+  and the 24 that pass are those where the launcher or what starts it comes first on
+  `PATH`, or `uv tool update-shell` fails), and both e2e jobs run the line with an
+  activated environment's `aelix` first on `PATH` (on Windows PowerShell 5.1, pwsh 7,
+  ubuntu's dash and macOS's sh).
+
 ## [0.1.1] - 2026-11-26
 
 Cut as the tag `v0.1.1` (distribution version `0.1.1`), a patch on 0.1.0: on

@@ -167,10 +167,12 @@ def test_no_extra_env_vars_in_ps1(ps1: str) -> None:
     # install.sh's XDG_DATA_HOME/HOME), and what the script SETS for one uv
     # call and restores (UV_INSTALL_VERSION for the bootstrap; UV_TOOL_DIR and
     # UV_TOOL_BIN_DIR for the build into a new version directory, install.sh's
-    # `UV_TOOL_DIR=... uv tool install`).
+    # `UV_TOOL_DIR=... uv tool install`), and VIRTUAL_ENV, which both installers'
+    # Step 6 read only to say 'deactivate' when the aelix that comes first on PATH
+    # is the active virtual environment's (#937).
     found = {
         m for m in re.findall(r"\$env:([A-Z][A-Z0-9_]+)", ps1)
-    } - {"PATH", "USERPROFILE", "LOCALAPPDATA", "UV_INSTALL_VERSION", "UV_TOOL_DIR", "UV_TOOL_BIN_DIR"}
+    } - {"PATH", "USERPROFILE", "LOCALAPPDATA", "UV_INSTALL_VERSION", "UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "VIRTUAL_ENV"}
     assert found == set(_ENV_VARS), found
 
 
