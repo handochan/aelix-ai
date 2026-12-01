@@ -1692,20 +1692,89 @@ if __name__ == "__main__":
     }
 
     # -- Step 6: post-install smoke + PATH hint ------------------------------
-    if (Test-Have 'aelix') {
-        Invoke-Native { & aelix --version }
-        if ($LASTEXITCODE -ne 0) {
-            Write-Log "installed, but 'aelix --version' returned non-zero."
+    # The smoke runs the launcher in uv's tool bin (with a switch pending, it still
+    # starts the version before), not the first 'aelix' this session finds. With an
+    # activated virtual environment, a pip or pipx install, or an older copy in a
+    # directory ahead of uv's tool bin, the line printed that one's version, then
+    # "done. 'aelix' is on your PATH.", and 'aelix' in this session kept starting it
+    # (#937). What 'aelix' resolves to is the launcher when it is the launcher's file
+    # name in uv's tool bin, the directory compared as written and with its junctions
+    # and links resolved, case-insensitively: an aelix.ps1, .cmd or .bat beside it
+    # that PowerShell finds first is not. The activated environment is the one whose
+    # Scripts (bin, for an MSYS Python) is the directory it was found in: that is the
+    # PATH entry 'deactivate' takes away. Nothing here stops an install that
+    # succeeded: a launcher or a uv that cannot start is said and passed over.
+    $smokeError = ''
+    try {
+        Invoke-Native { & $launcher --version }
+        if ($LASTEXITCODE -ne 0) { $smokeError = 'returned non-zero' }
+    } catch {
+        $smokeError = "could not start: $(@(([string]$_.Exception.Message) -split "`r?`n")[0])"
+    }
+    if ($smokeError) {
+        Write-Log "installed, but '$launcher --version' $smokeError."
+    }
+    function Test-SameDir {
+        # True when $A and $B are one directory, compared as written and with the
+        # links on the way resolved, case-insensitively; never for '' or a path
+        # whose links cannot be read.
+        param([string]$A, [string]$B)
+        foreach ($pair in @(@((Get-FullDir $A), (Get-FullDir $B)), @((Get-ResolvedDir $A), (Get-ResolvedDir $B)))) {
+            if ($pair[0] -and $pair[1] -and [string]::Equals($pair[0], $pair[1], [StringComparison]::OrdinalIgnoreCase)) { return $true }
         }
+        return $false
+    }
+    # 'found': the launcher, another (a file, or a PowerShell alias or function),
+    # or nothing. A lookup that cannot be made is passed over as nothing found.
+    $found = 'nothing'
+    $first = $null
+    $firstPath = ''
+    $firstDir = ''
+    try {
+        $first = @(Get-Command aelix -ErrorAction SilentlyContinue) | Select-Object -First 1
+        if ($null -ne $first -and @('Application', 'ExternalScript') -contains [string]$first.CommandType) {
+            $firstPath = [string]$first.Path
+            $firstDir = Split-Path -Parent $firstPath
+        }
+        if ($firstPath -and [string]::Equals((Split-Path -Leaf $firstPath), (Split-Path -Leaf $launcher), [StringComparison]::OrdinalIgnoreCase) -and (Test-SameDir $firstDir $binDir)) {
+            $found = 'launcher'
+        } elseif ($null -ne $first) {
+            $found = 'another'
+        }
+    } catch {
+        $found = 'nothing'
+    }
+    if ($found -eq 'launcher') {
         Write-Log "done. 'aelix' is on your PATH."
+    } elseif ($found -eq 'another') {
+        $where = "the $($first.CommandType) '$($first.Name)'"
+        if ($firstPath) { $where = $firstPath }
+        Write-Log "installed, but this session finds another aelix first: $where. 'aelix' here starts that one, not the launcher in $binDir."
+        $venv = ([string]$env:VIRTUAL_ENV).TrimEnd('\', '/')
+        $sep = [IO.Path]::DirectorySeparatorChar
+        if (-not $firstPath) {
+            Write-Log "a PowerShell $($first.CommandType) comes before any program on PATH: remove it (your profile may define it), or start $launcher."
+        } elseif ($venv -and ((Test-SameDir $firstDir ($venv + $sep + 'Scripts')) -or (Test-SameDir $firstDir ($venv + $sep + 'bin')))) {
+            Write-Log "it is in the active virtual environment ($env:VIRTUAL_ENV): run 'deactivate', or start $launcher."
+        } elseif (Test-SameDir $firstDir $binDir) {
+            Write-Log "remove it; until then, start $launcher."
+        } else {
+            Write-Log "remove it, or put $binDir ahead of $firstDir in PATH; until then, start $launcher."
+        }
     } else {
         # Same as install.sh step 6: the launcher is in uv's tool bin but this
         # session cannot see it. Run `uv tool update-shell` now (it appends the
         # tool bin to the user PATH, idempotently) instead of asking the user
         # to; it cannot fix THIS session, hence the "new terminal" line.
         Write-Log "installed. The 'aelix' launcher is in uv's tool bin (usually ~\.local\bin), which is not on this session's PATH."
-        Invoke-Native { & uv tool update-shell }
-        if ($LASTEXITCODE -eq 0) {
+        $updated = $false
+        try {
+            Invoke-Native { & uv tool update-shell }
+            $updated = ($LASTEXITCODE -eq 0)
+        } catch {
+            $updated = $false
+        }
+        if ($updated) {
             Write-Log "PATH updated for future sessions. Open a new terminal and run: aelix --version"
         } else {
             Write-Log "'uv tool update-shell' failed; add uv's tool bin to PATH by hand (uv tool dir --bin) and re-run: aelix --version"

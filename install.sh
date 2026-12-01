@@ -1299,20 +1299,67 @@ if [ -n "$carried" ] && [ -s "$carry/extensions.txt" ]; then
 fi
 
 # ── Step 6: post-install smoke + PATH hint ──────────────────────────────────
-if have aelix; then
-  aelix --version || log "installed, but 'aelix --version' returned non-zero."
-  log "done. 'aelix' is on your PATH."
-else
-  # The launcher landed in uv's tool bin but this shell cannot see it. Until
-  # beta.2 this branch only ADVISED running `uv tool update-shell`, which left
-  # the one step that decides whether `aelix` works in the next terminal to
-  # the user. Run it here instead — it appends the tool bin to the shell's rc
-  # file, idempotently, and prints what it changed — and say which shell to
-  # reopen. It cannot fix THIS shell's PATH, hence the log line.
-  log "installed. The 'aelix' launcher is in uv's tool bin (usually ~/.local/bin), which is not on this shell's PATH."
-  if uv tool update-shell; then
-    log "PATH updated for future shells. Open a new terminal (or 'source' your shell rc) and run: aelix --version"
-  else
-    log "'uv tool update-shell' failed; add uv's tool bin to PATH by hand (\`uv tool dir --bin\`) and re-run: aelix --version"
-  fi
-fi
+# The smoke runs the launcher this install switched (through `command`, so no
+# shell function of that name stands in for it), not the first `aelix` this shell
+# finds. With an activated virtual environment, a pip or pipx install, or an older
+# copy in a directory ahead of uv's tool bin, the line printed that one's version,
+# then "done. 'aelix' is on your PATH.", and 'aelix' in this shell kept starting it
+# (#937). What `aelix` resolves to is compared with the launcher as a file, with
+# `test -ef` (the same device and inode once links are followed; POSIX.1-2024, and
+# dash, bash, ksh and busybox had it before): a PATH entry that reaches uv's tool
+# bin through a symlink or spells it in another case, or another link to the
+# launcher, starts what the launcher starts. A lookup with no slash in it is the
+# shell's own function or alias, except that dash and busybox name a file in the
+# current directory that an empty PATH entry reaches with no slash too (a '.'
+# entry gives './aelix' in every shell measured). `type` tells that file from a
+# function, which bash imports when one is exported, so a function is not taken
+# for a file beside it.
+# The activated environment is the one whose bin (Scripts under Git Bash) is the
+# directory `aelix` was found in: that is the PATH entry `deactivate` takes away.
+command "$bin_dir/aelix" --version </dev/null || log "installed, but '$bin_dir/aelix --version' returned non-zero."
+_first="$(command -v aelix 2>/dev/null || true)"
+case "$_first" in
+  ""|*/*) ;;
+  *)
+    case ":$PATH:" in
+      *::*)
+        case "$(type aelix 2>/dev/null || true)" in
+          *" is a function"*|*" is a shell function"*) ;;
+          *) if [ -f "$_first" ]; then _first="./$_first"; fi ;;
+        esac
+        ;;
+    esac
+    ;;
+esac
+case "$_first" in
+  */*)
+    if [ "$_first" -ef "$bin_dir/aelix" ]; then
+      log "done. 'aelix' is on your PATH."
+    else
+      _first_dir="$(dirname -- "$_first")"
+      log "installed, but this shell finds another aelix first on its PATH: $_first. 'aelix' here starts that one, not the launcher in $bin_dir."
+      if [ -n "${VIRTUAL_ENV-}" ] && { [ "$_first_dir" -ef "$VIRTUAL_ENV/bin" ] || [ "$_first_dir" -ef "$VIRTUAL_ENV/Scripts" ]; }; then
+        log "it is in the active virtual environment ($VIRTUAL_ENV): run 'deactivate', or start $bin_dir/aelix."
+      else
+        log "remove it, or put $bin_dir ahead of $_first_dir in PATH; until then, start $bin_dir/aelix."
+      fi
+    fi
+    ;;
+  ?*)
+    log "installed, but 'aelix' in this shell is the shell's own '$_first' (a function or an alias), not the launcher in $bin_dir: remove it, or start $bin_dir/aelix."
+    ;;
+  *)
+    # The launcher landed in uv's tool bin but this shell cannot see it. Until
+    # beta.2 this branch only ADVISED running `uv tool update-shell`, which left
+    # the one step that decides whether `aelix` works in the next terminal to
+    # the user. Run it here instead — it appends the tool bin to the shell's rc
+    # file, idempotently, and prints what it changed — and say which shell to
+    # reopen. It cannot fix THIS shell's PATH, hence the log line.
+    log "installed. The 'aelix' launcher is in uv's tool bin (usually ~/.local/bin), which is not on this shell's PATH."
+    if uv tool update-shell; then
+      log "PATH updated for future shells. Open a new terminal (or 'source' your shell rc) and run: aelix --version"
+    else
+      log "'uv tool update-shell' failed; add uv's tool bin to PATH by hand (\`uv tool dir --bin\`) and re-run: aelix --version"
+    fi
+    ;;
+esac

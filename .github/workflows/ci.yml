@@ -534,6 +534,66 @@ jobs:
           Write-Host "version directories: $($left.Name -join ', ')"
           if ($left.Count -ne 1) { Write-Host "::error::expected one version directory, found $($left.Count)"; exit 1 }
 
+      # #937: Step 6 runs the launcher it switched and names another aelix that
+      # comes first on PATH, instead of running that one and saying "done". The
+      # line runs twice in a child shell started by Start-Process, whose output goes
+      # to files at the OS level: Windows PowerShell 5.1 turns each stderr line of a
+      # native command it captures with 2>&1 into an error record, which this
+      # step's 'stop' preference would throw on (uv reports progress on stderr;
+      # verify r1 F1). First with uv's tool bin first on PATH: the launcher's version
+      # line, then "done". Then with an activated virtual environment whose Scripts
+      # holds another aelix ahead of it: the launcher's version line, then the line
+      # that names the other one, and a line that says 'deactivate'; never "done"
+      # or the other one's version.
+      - name: "Install with another aelix first on PATH (#937)"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          AELIX_VERSION: v0.1.0
+        run: |
+          $shell = (Get-Process -Id $PID).Path
+          $binDir = (& uv tool dir --bin | Out-String).Trim()
+          $venv = Join-Path $env:RUNNER_TEMP 'aelix-937-venv'
+          $scripts = Join-Path $venv 'Scripts'
+          New-Item -ItemType Directory -Force -Path $scripts | Out-Null
+          Set-Content -LiteralPath (Join-Path $scripts 'aelix.cmd') -Value '@echo 0.0.0-shadow' -Encoding Ascii
+          function Invoke-Line {
+            param([string]$Name)
+            $out = Join-Path $env:RUNNER_TEMP "937-$Name.out"
+            $err = Join-Path $env:RUNNER_TEMP "937-$Name.err"
+            $p = Start-Process -FilePath $shell -ArgumentList @('-NoProfile', '-Command', 'Get-Content -Raw install.ps1 | Invoke-Expression') -WorkingDirectory $PWD.Path -NoNewWindow -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+            $lines = @(Get-Content -LiteralPath $out)
+            Write-Host "--- $Name (exit $($p.ExitCode)), stdout:"
+            $lines | ForEach-Object { Write-Host $_ }
+            Write-Host "--- $Name, stderr:"
+            Get-Content -LiteralPath $err | ForEach-Object { Write-Host $_ }
+            return @{ Code = $p.ExitCode; Lines = $lines }
+          }
+          # The line after the launcher's version line, or $null.
+          function Get-AfterVersion {
+            param($Lines)
+            for ($i = 0; $i -lt $Lines.Count - 1; $i++) { if ($Lines[$i].Trim() -eq '0.1.0') { return $Lines[$i + 1] } }
+            return $null
+          }
+          $base = $env:Path
+          $env:Path = "$binDir;$base"
+          $plain = Invoke-Line 'plain'
+          $env:Path = "$scripts;$binDir;$base"
+          $env:VIRTUAL_ENV = $venv
+          $shadowed = Invoke-Line 'shadowed'
+          $env:VIRTUAL_ENV = $null
+          $env:Path = $base
+          Remove-Item -LiteralPath $venv -Recurse -Force
+          $fail = @()
+          if ($plain.Code -ne 0 -or $shadowed.Code -ne 0) { $fail += "the installs exited $($plain.Code) and $($shadowed.Code)" }
+          if ((Get-AfterVersion $plain.Lines) -ne "aelix-install: done. 'aelix' is on your PATH.") { $fail += "with uv's tool bin first on PATH, the launcher's 0.1.0 was not followed by done" }
+          if (@($plain.Lines | Where-Object { $_.Contains('another aelix') }).Count -gt 0) { $fail += "with uv's tool bin first on PATH, the line named another aelix" }
+          $warn = "aelix-install: installed, but this session finds another aelix first: $(Join-Path $scripts 'aelix.cmd'). "
+          $after = [string](Get-AfterVersion $shadowed.Lines)
+          if (-not $after.StartsWith($warn)) { $fail += "with another aelix first on PATH, the launcher's 0.1.0 was not followed by the line naming it: '$after'" }
+          if (@($shadowed.Lines | Where-Object { $_.StartsWith("aelix-install: it is in the active virtual environment ($venv): run 'deactivate'") }).Count -ne 1) { $fail += 'the line did not say deactivate' }
+          if (@($shadowed.Lines | Where-Object { $_.Contains("done. 'aelix' is on your PATH.") -or $_.Contains('0.0.0-shadow') }).Count -gt 0) { $fail += 'with another aelix first on PATH, the line said done or ran the other aelix' }
+          if ($fail.Count -gt 0) { $fail | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
+
       # T4: a failure after the new build started (an interpreter request no
       # release can resolve: aelix needs 3.11 or newer) leaves the installed
       # version running and nothing of the failed build behind. In a child
@@ -948,6 +1008,50 @@ jobs:
           vroot="${XDG_DATA_HOME:-$HOME/.local/share}/aelix/versions"
           find "$vroot" -mindepth 1 -maxdepth 1
           test "$(find "$vroot" -mindepth 1 -maxdepth 1 ! -name '.*' | wc -l | tr -d ' ')" = 1
+
+      # #937: install.ps1's twin step above - with uv's tool bin first on PATH the
+      # launcher's version line is followed by "done"; with an activated virtual
+      # environment's own aelix ahead of it, by the line that names that one, and a
+      # line says 'deactivate'; never "done" or the other one's version. The output goes to
+      # files: this job's bash runs with pipefail, and `printf | grep -q` can lose
+      # the printf to SIGPIPE (Codex r1 f).
+      - name: "Install with another aelix first on PATH (#937)"
+        working-directory: ${{ runner.temp }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          bin_dir="$(uv tool dir --bin)"
+          venv="$RUNNER_TEMP/aelix-937-venv"
+          mkdir -p "$venv/bin"
+          printf '#!/bin/sh\necho 0.0.0-shadow\n' > "$venv/bin/aelix"
+          chmod +x "$venv/bin/aelix"
+          line="$(curl -fsSL "file://$GITHUB_WORKSPACE/install.sh")"
+          plain="$RUNNER_TEMP/937-plain.out"
+          shadowed="$RUNNER_TEMP/937-shadowed.out"
+          PATH="$bin_dir:$PATH" AELIX_VERSION=v0.1.0 sh -c "$line" > "$plain" 2>&1 && plain_rc=0 || plain_rc=$?
+          PATH="$venv/bin:$bin_dir:$PATH" VIRTUAL_ENV="$venv" AELIX_VERSION=v0.1.0 sh -c "$line" > "$shadowed" 2>&1 && shadow_rc=0 || shadow_rc=$?
+          echo "--- uv's tool bin first (exit $plain_rc):"; cat "$plain"
+          echo "--- an activated environment's aelix first (exit $shadow_rc):"; cat "$shadowed"
+          rm -rf "$venv"
+          # The line after the launcher's version line.
+          after_version() { awk 'prev == "0.1.0" { print; exit } { prev = $0 }' "$1"; }
+          fail=0
+          if [ "$plain_rc" -ne 0 ] || [ "$shadow_rc" -ne 0 ]; then echo "::error::the installs exited $plain_rc and $shadow_rc"; fail=1; fi
+          if [ "$(after_version "$plain")" != "aelix-install: done. 'aelix' is on your PATH." ]; then
+            echo "::error::with uv's tool bin first on PATH, the launcher's 0.1.0 was not followed by done"; fail=1
+          fi
+          if grep -qF 'another aelix' "$plain"; then echo "::error::with uv's tool bin first on PATH, the line named another aelix"; fail=1; fi
+          want="aelix-install: installed, but this shell finds another aelix first on its PATH: $venv/bin/aelix. 'aelix' here starts that one, not the launcher in $bin_dir."
+          if [ "$(after_version "$shadowed")" != "$want" ]; then
+            echo "::error::with another aelix first on PATH, the launcher's 0.1.0 was not followed by the line naming it"; fail=1
+          fi
+          if ! grep -qxF "aelix-install: it is in the active virtual environment ($venv): run 'deactivate', or start $bin_dir/aelix." "$shadowed"; then
+            echo "::error::the line did not say deactivate"; fail=1
+          fi
+          if grep -qF "done. 'aelix' is on your PATH." "$shadowed" || grep -qF '0.0.0-shadow' "$shadowed"; then
+            echo "::error::with another aelix first on PATH, the line said done or ran the other aelix"; fail=1
+          fi
+          exit "$fail"
 
       # T4: a failure after the new build started (an interpreter request no
       # release can resolve: aelix needs 3.11 or newer) leaves the installed
