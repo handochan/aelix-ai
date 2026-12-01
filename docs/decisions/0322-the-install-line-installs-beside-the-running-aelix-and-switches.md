@@ -1,6 +1,8 @@
 # 0322. The install line installs beside the running aelix and switches
 
-Status: Accepted (2026-11-30, #934)
+Status: Accepted (2026-11-30, #934). Amended 2026-12-02 (#939): D2's switch stops, with
+the installed aelix as it was, when a directory or a link to one is in the launcher's
+place (the note of 2026-12-02).
 Date: 2026-11-30
 Issue: [#934](https://github.com/handochan/aelix-ai/issues/934)
 Amends: ADR-0321 (D1: the carried extensions are read from the current environment
@@ -92,6 +94,8 @@ It also stops there when the install lock no longer names it (D5).
   directory moves into that directory, measured with macOS's mv, M10). Nothing runs
   through it: Python does not resolve a venv path through a symlink, and a session
   started through one imports from whatever it points at later (M7, measured).
+- A directory in the launcher's place stops the line before the switch (#939; the
+  note of 2026-12-02 below).
 
 ### D3. The first move from the layout before #934
 
@@ -482,6 +486,14 @@ lead's machine).
   waiter's and the installer's; the junction then leads to the version kept), and
   the versions path without `Get-FullDir` (`Join-Path` already drops a trailing
   separator).
+- `tests/packaging_gate/test_install_versions.py`,
+  `test_a_directory_in_the_launcher_s_place_stops_the_line_before_the_switch` and
+  `test_a_directory_made_in_the_launcher_s_place_after_the_check_stops_the_line`
+  (#939): a directory, a link to one, and one made where the sessions are listed,
+  under sh and the three pwsh modes. The line exits 1 with the message of the note
+  of 2026-12-02, nothing is left inside the directory, uv's tool path and the version
+  directories are as before, and the lock is gone. With the installers of `f13aa78f`
+  (the commit before #939) all 12 fail.
 - `tests/packaging_gate/test_install_carry.py`: the carry rows now build in the new
   directory; a first install on Windows makes the launcher once.
 - `tests/test_ci_install_sh_e2e.py`: the post-condition script on the new layout
@@ -490,3 +502,37 @@ lead's machine).
   `UV_TOOL_BIN_DIR` are set for the build and restored, never read.
 - `.github/workflows/ci.yml` `install-ps1-e2e` and `install-sh-e2e`: the sequence
   above, with `.github/scripts/e2e-session.py` as the open session.
+
+## Note (2026-12-02, #939): a directory in the launcher's place
+
+D2's `mv` behaviour also hit the launcher. With a directory at `<tool bin>/aelix`,
+or a link to one, `mv -f` moved the temporary link into it and exited 0 (macOS's mv
+and Debian trixie's, for a directory and for a link to one), and the line went on.
+In a scratch install of 0.1.0 then 0.1.1 with the installer of `f13aa78f` (macOS, uv
+0.11.19, both shapes), it:
+- exited 0;
+- left uv's tool path leading to 0.1.1, while `gc` deleted 0.1.0;
+- left the launcher's place holding the directory, with the link inside it, so no
+  `aelix` in uv's tool bin started either version;
+- ended with lines that took aelix for not on PATH.
+
+install.sh now checks after the version and lock checks and before the switch. It
+stops with `<tool bin>/aelix is a directory (or a link to one), so the aelix launcher
+cannot go there; move it out of the way and run this line again.` and the unchanged
+line, and the build is removed, as for any stop before the switch. The installed
+aelix is as it was. On a first install the versions directory, made with the lock,
+stays, empty. A directory made there after that check and before the `mv` (Codex
+round 1) is caught right after it: the link comes out of the directory, and the line
+stops the same way.
+
+install.ps1 stops the same way when `aelix.exe` is a directory or a link to one,
+right before the branch that would take uv's tool path link down to make a launcher
+there, after the sessions of the version before are listed. One read of the path's
+kind decides both the stop and that branch, so a directory made between them (the
+round 2 verify's probe, which then copied `aelix.exe` into it and deleted the version
+before) is not missed. One made after that read, while uv makes the launcher, is not
+looked for again; install.sh's check after its `mv` has no counterpart here. This was
+not run on Windows; the rows run it under pwsh on macOS. On Windows,
+`[IO.Directory]::Exists`, which the check uses for a link, may also be true for a
+dangling directory symlink (inferred from .NET's source by Codex round 1). The line
+then stops and asks for it to be moved, which the message covers.

@@ -75,6 +75,20 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
   activated environment's `aelix` first on `PATH` (on Windows PowerShell 5.1, pwsh 7,
   ubuntu's dash and macOS's sh).
 
+- **The install line stops before the switch, with the installed aelix as it was, when
+  a directory is where the `aelix` launcher goes (#939, ADR-0322 note of 2026-12-02).**
+  `install.sh` switches by moving a link onto `<uv tool bin>/aelix` with `mv -f`, which
+  moves it *into* a directory there (or a link to one) and exits 0 (macOS's and Debian
+  trixie's mv), so the line went on: in a scratch install of 0.1.0 then 0.1.1 (macOS,
+  uv 0.11.19) it exited 0, uv's tool path led to 0.1.1, 0.1.0 was deleted, and the
+  launcher's place still held the directory, with the link inside it. Both installers
+  now stop before the switch and name the directory, install.sh also when one is made
+  there just before its `mv`; `install.ps1` stops before the branch that would take
+  uv's tool path down to make a launcher there.
+  `tests/packaging_gate/test_install_versions.py` adds 12 rows (a directory, a
+  link to one, and one made after the check, under sh and three pwsh modes); against
+  `f13aa78f`'s installers all 12 fail.
+
 ## [0.1.1] - 2026-11-26
 
 Cut as the tag `v0.1.1` (distribution version `0.1.1`), a patch on 0.1.0: on

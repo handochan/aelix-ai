@@ -1227,6 +1227,14 @@ fi
 if ! owns_lock; then
   die "another aelix install took over the install lock (pid $(cat "$lock_held/pid" 2>/dev/null || echo unknown)) while this one built, so this one did not switch aelix. $(unchanged)"
 fi
+# A directory in the launcher's place, or a link to one, takes the switch's link inside
+# it: `mv -f` onto a directory moves into it, BSD and GNU alike, and exits 0, so the
+# install went on: uv's tool path moved to the new version, gc deleted the version
+# before, and the line exited 0 with no launcher (#939). The installed aelix is as it
+# was, so the line stops here.
+if [ -d "$bin_dir/aelix" ]; then
+  die "$bin_dir/aelix is a directory (or a link to one), so the aelix launcher cannot go there; move it out of the way and run this line again. $(unchanged)"
+fi
 # The sessions of the version before, each pid once: a session of an install before
 # #934 names its directory as uv wrote the path, which differs from cur_env's physical
 # form when a part of uv's tool path is a symlink (macOS's /tmp, a symlinked HOME;
@@ -1243,6 +1251,13 @@ switching=yes
 if ! { ln -s "$new_env/bin/aelix" "$bin_dir/.aelix-switch-$$" && mv -f "$bin_dir/.aelix-switch-$$" "$bin_dir/aelix"; }; then
   rm -f "$bin_dir/.aelix-switch-$$"
   die "could not point $bin_dir/aelix at $new_env/bin/aelix. $(unchanged)"
+fi
+# The new launcher is a link to a file. A directory made in its place after the check
+# above took the link inside it (#939, Codex round 1): the launcher is what it was, so
+# the link comes out and the line stops as there.
+if [ -d "$bin_dir/aelix" ]; then
+  rm -f "$bin_dir/aelix/.aelix-switch-$$"
+  die "$bin_dir/aelix is a directory (or a link to one), so the aelix launcher cannot go there; move it out of the way and run this line again. $(unchanged)"
 fi
 switched=yes
 # uv's tool path follows. When it cannot (its directory is read-only, or a file), it
