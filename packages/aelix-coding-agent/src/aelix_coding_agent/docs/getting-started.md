@@ -188,7 +188,11 @@ reinstalls it or with why there is none; an index install's command takes
 receipt asked for. One that uv could not install with the new release is named on a
 line of its own after uv's message, as `uv could not install it with aelix
 <version>`, with a command only for an index install, since the same git commit,
-directory or file fails the same way again. If the current environment's
+directory or file fails the same way again. One left out that is in the new
+environment anyway, because something installed requires it (the release, another
+extension, a requirement of uv's receipt), is named as there, with whether it is
+what was installed before, and the verify runs whenever the new environment has an
+extension, carried or not (#936). If the current environment's
 Python no longer runs, the installer names its extensions from their files instead.
 The update goes ahead either way.
 

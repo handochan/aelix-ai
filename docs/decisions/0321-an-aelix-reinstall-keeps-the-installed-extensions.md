@@ -8,6 +8,9 @@ install of the carry goes into a new version directory, and `check`, `extension
 verify` and `extension restore --help` run on that new environment, which aelix
 switches to only after its own `aelix --version` prints the release's version. A
 failure leaves the current version as it was and says so.
+Amended 2026-12-02 (#936): D2's verify runs on what the new environment holds, not on
+what was carried, and `final` names an extension left out that is there anyway (the
+note of 2026-12-02).
 Date: 2026-11-26
 Issue: [#926](https://github.com/handochan/aelix-ai/issues/926)
 Amends: ADR-0186 (install records are also the restore ledger) and ADR-0187 (pins gate a restore).
@@ -225,6 +228,9 @@ stand in for it:
    `aelix extension remove <name>`. Undoing what the user asked for is its own
    defect (#154 made the same call for `install`), and the loader already leaves
    out what does not bind.
+
+   From #936 what the new environment holds, not what was carried, decides
+   whether it runs (the note of 2026-12-02 below).
 
 ### D3. The restore ledger is the install record, not the pin store (lane's call)
 
@@ -512,6 +518,23 @@ pre-releases weren't enabled`, since PyPI has `aelix-agent-core` 0.1.0 beside
   `$PSNativeCommandUseErrorActionPreference` on) with a stub uv on every path
   (carried, taken out, one of several failing, the last one failing, all failing,
   nothing to carry, an environment that cannot be read, aelix itself failing).
+  Since #936: `final` in-process (one taken out that came back with other bytes,
+  with the same files and other entry points, as it was, or with a name spelt
+  another way; another version a failed install brought in; the list with nothing
+  collected, aelix's own, a plain library, an unreadable `METADATA` and two of one
+  name among it, the one without an entry point on the earlier path entry; quiet
+  about one that stayed, and about one taken out that stayed out; `main`), and the
+  Step 5 rows for a taken-out one that came back, receipt lines alone kept, the
+  release bringing one in after a failed install, one back beside the carried, one
+  there at an equal count, `final` failing, a report that cannot be made (`kept.txt`
+  gone, a directory at `present.txt`, a directory at `extensions.txt`) and a first
+  install (40 rows under sh and the three pwsh modes; 49 with the 9 in-process).
+  With the installers of `f13aa78f` (the commit before #936) 44 fail. The 5 that
+  pass are the 4 rows with a directory at `present.txt`, which those installers
+  never read (the 3 pwsh ones fail with the lane's first head, where a directory
+  there threw), and the sh row with a directory at `extensions.txt`, which only
+  install.ps1 stopped on (its 3 pwsh rows fail with `f13aa78f`'s installers, the
+  lane's first head and its first fix round).
 - `tests/cli/test_extension_restore_926.py`: which records are missing and
   restorable (a registered source is not; two subdirectories of one commit are two;
   a package pin only where the installer downloads; the last record of a name; one
@@ -529,3 +552,72 @@ pre-releases weren't enabled`, since PyPI has `aelix-agent-core` 0.1.0 beside
 - `tests/test_ci_install_extension_926.py`: both e2e jobs add an extension before
   the re-run and assert it after; post-conditions 5 and 6 of `assert-install-sh.sh`
   fire.
+
+## Note (2026-12-02, #936): the new environment decides the verify
+
+D2 item 1's check took out an extension whose files, entry points or dependencies
+came out different, and a failed install with the carried set left some out (D1).
+Either could come back in the reinstall when something installed requires it: the
+release, another extension, or a requirement of uv's receipt such as `--with` (the
+case item 1 is for: a private extension's name answered from PyPI). The line had
+said it was taken out, or, after a failed install, `uv could not install it with
+aelix <version>`, while the new environment held it. When nothing else was carried,
+`carried` was emptied or `kept.txt` held receipt lines only, and the verify did not
+run (#934's Codex review, uv 0.11.19: `not carried: aelix_sample 1.0 - its files
+differ`, then `+ aelix-sample==1.0`, no `carried over:` line, and the replaced module
+in the final environment).
+
+A third command of `carry.py`, `final <state> <carried requirements>`, runs on the
+new environment's python after the last install, on every path (a first install
+too):
+
+- Each extension `collect` read and could compare (one with a `RECORD` and a
+  requirement that reproduces it) that is installed although it was not carried is
+  named. It is `<name> <version> is in the new environment after all: something
+  installed requires it, and its files are the ones installed before` when its
+  version, files and metadata match what was read, however its name is spelt, else `<name> <version> is in the new environment although <name> <version before>
+  was not carried: something installed requires it, and it is not what was
+  installed before (its version, files, entry points or what it depends on
+  differ)`. One without entry points is named too, though the verify does not see
+  it. The cause is said as "something installed requires it", not "the release
+  depends on it", which is false when a remaining requirement pulled it in.
+- `present.txt` lists every distribution there with an `aelix.extensions` entry
+  point: aelix's own left out, two of one name both, one whose `METADATA` cannot be
+  read by its directory.
+
+The verify then runs when anything was carried, as before (`carried over: …`), else
+when `present.txt` names one (`the new environment has extensions this install did
+not carry over: …`), and when `final` could not run or failed (`could not list the
+extensions in the new environment (exit N)`). When it exits 0, its closing line says
+`every carried extension binds` when every extension `final` listed was carried, and
+`every extension in the new environment binds` when `present.txt` names one that
+was not carried or `final` failed. Nothing in this step stops an install that has
+switched (Codex round 1 measured exit 1 at the lane's first head when `kept.txt` was
+gone before the copy; the round 2 verify measured exit 1 in install.ps1 with a
+directory where `check` wrote `extensions.txt`, after the first fix round and on
+`f13aa78f`). A copy for `final`, `final` itself or a read of `present.txt` that
+fails counts as `final` failing: with nothing carried the header is `could not list
+…`; with extensions carried it is `carried over: …` as before. Either way the
+closing line says `every extension in the new environment binds`. An extension
+still never fails the update.
+
+Not covered:
+- An extension `collect` could not compare (no `RECORD`, a source it cannot
+  reproduce), or one whose new `METADATA` cannot be read, gets no line of its own.
+  With nothing else carried the verify's header names it (`the new environment has
+  extensions this install did not carry over: …`); beside a carried one no
+  installer line names it, and only the verify judges it (the round 2 verify, uv
+  0.11.19: `carried over: retained-ext 1.0.`, and the verify judged `acme_tools` and
+  `retained_ext`).
+- A list of the carried ones that cannot be read (something else made
+  `extensions.txt` a directory, or took away read access, after `check` wrote it)
+  names none: install.ps1 says `carried over: .`, runs the verify and closes with
+  `every extension in the new environment binds`. install.sh's wording then follows
+  what its `[ -s ]` and `grep` make of that path (on macOS: the same lines for a
+  directory, `every carried extension binds` for no access). Neither stops the
+  install.
+- An `expect.json` deleted after `collect` (only something else does that) makes
+  `final` name none that came back; `present.txt` and the verify are as above.
+- `final` compares metadata as `check` does (D2 item 1), so what `check` reads as
+  equal reads as equal here too: a `Requires-Dist` marker in another case, a
+  `RECORD`-listed file that cannot be read on either side.
