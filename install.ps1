@@ -1602,7 +1602,17 @@ if __name__ == "__main__":
     $held = ($open.Count -gt 0) -or -not $listed
     $openText = "the $($open.Count) open aelix process(es)"
     if (-not $listed) { $openText = 'the open aelix processes (this installer could not list them)' }
-    $hasLauncher = (Get-PathKind $launcher) -eq 'file'
+    # A directory in the launcher's place, or a link to one, is not a launcher: the
+    # branch below would take uv's tool path link down and run uv to make a launcher
+    # where that directory is. The installed aelix is as it was, so the line stops
+    # here, as install.sh does (#939); here, next to the branch, so one made while the
+    # sessions were listed is seen too (Codex round 1). One read of the path decides
+    # both this and the branch (verify round 2).
+    $launcherKind = Get-PathKind $launcher
+    if ($launcherKind -eq 'dir' -or ($launcherKind -eq 'link' -and [IO.Directory]::Exists($launcher))) {
+        Stop-WithError "$launcher is a directory (or a link to one), so the aelix launcher cannot go there; move it out of the way and run this line again. $(Get-Unchanged)"
+    }
+    $hasLauncher = $launcherKind -eq 'file'
     $pendingNow = $false
     if ($toolKind -eq 'dir' -and $held -and $hasLauncher) {
         # The pre-#934 directory runs: the new version waits beside it.

@@ -1409,3 +1409,77 @@ def test_get_holders_finds_a_session_and_never_throws_on_a_reparse_point(tmp_pat
         assert lines == ["holders ", "held False"], lines
     else:
         assert lines == [f"holders 4242 {listed}", "held True"], lines
+
+
+@pytest.mark.parametrize("how", ["directory", "link-to-directory"])
+@pytest.mark.parametrize("shell", _SHELLS)
+def test_a_directory_in_the_launcher_s_place_stops_the_line_before_the_switch(
+    tmp_path: Path, shell: str, how: str
+) -> None:
+    """#939: install.sh's switch is ``mv -f`` of a link onto the launcher's path, and
+    onto a directory, or a link to one, ``mv`` moves the link INTO it and exits 0: the
+    line went on, exited 0, and deleted the version before (a scratch install, macOS).
+    install.ps1 would take uv's tool path down to make a launcher there. Both now stop
+    before anything changes."""
+
+    box = _Step5(tmp_path, shell, existing=False)
+    box.with_lines = []
+    assert box.run(0)[0].returncode == 0
+    tool_before = _target(box.tools / "aelix")
+    launcher = _launcher(box)
+    launcher.unlink()
+    held = tmp_path / "a-directory-of-the-user-s"
+    held.mkdir()
+    (held / "keep.txt").write_text("mine\n", encoding="utf-8")
+    if how == "directory":
+        held.rename(launcher)
+        held = launcher
+    else:
+        launcher.symlink_to(held, target_is_directory=True)
+    result, calls = box.run(0)
+    out = result.stdout + result.stderr
+    assert result.returncode == 1, out
+    assert f"ERROR: {launcher} is a directory (or a link to one), so the aelix launcher cannot go there" in out, out
+    # The stub environment has no aelix-*.dist-info to read a version from.
+    assert "The aelix installed before is still installed and unchanged." in out, out
+    assert sorted(p.name for p in held.iterdir()) == ["keep.txt"], "nothing is moved into it"
+    assert launcher.is_symlink() == (how == "link-to-directory")
+    assert _target(box.tools / "aelix") == tool_before, "uv's tool path still leads where it did"
+    assert _versions(box) == ["0.1.1"]
+    assert not (box.vroot / ".lock").exists()
+
+
+@pytest.mark.parametrize("shell", _SHELLS)
+def test_a_directory_made_in_the_launcher_s_place_after_the_check_stops_the_line(
+    tmp_path: Path, shell: str
+) -> None:
+    """Codex round 1 (#939): a directory made after the check and before the switch.
+    install.sh's ``mv`` put the link inside it and the line exited 0; install.ps1
+    reached the branch that takes uv's tool path down. The directory is made where
+    each one lists the sessions of the version before, between the check and the
+    switch as the code stood."""
+
+    box = _Step5(tmp_path, shell, existing=False)
+    box.with_lines = []
+    assert box.run(0)[0].returncode == 0
+    tool_before = _target(box.tools / "aelix")
+    launcher = _launcher(box)
+    if shell == "sh":
+        box.sh_override = f'holders() {{ rm -f "{launcher}"; mkdir -p "{launcher}"; return 0; }}\n'
+    else:
+        box.ps1_prelude = (
+            "function Get-Holders { param([string]$Dir)\n"
+            f"    if (-not (Test-Path -LiteralPath '{launcher}' -PathType Container)) {{\n"
+            f"        Remove-Item -LiteralPath '{launcher}' -Force\n"
+            f"        New-Item -ItemType Directory -Path '{launcher}' | Out-Null\n"
+            "    }\n"
+            "}\n"
+        )
+    result, _ = box.run(0)
+    out = result.stdout + result.stderr
+    assert result.returncode == 1, out
+    assert f"ERROR: {launcher} is a directory (or a link to one), so the aelix launcher cannot go there" in out, out
+    assert launcher.is_dir() and list(launcher.iterdir()) == [], "the link is not left inside it"
+    assert _target(box.tools / "aelix") == tool_before, "uv's tool path still leads where it did"
+    assert _versions(box) == ["0.1.1"]
+    assert not (box.vroot / ".lock").exists()
