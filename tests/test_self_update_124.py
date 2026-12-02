@@ -234,6 +234,11 @@ class _Resp:
         (b"  \n", "https://h/i.sh", "was empty"),
         (b"echo hi", "http://h/i.sh", "non-HTTPS"),
     ],
+    # Short ids: pytest puts the test id in PYTEST_CURRENT_TEST, which Windows caps
+    # at 32,767 characters, and the 1 MiB body made the first id longer (CI: setup
+    # and teardown errors on all four windows-latest jobs, and each 1 MiB line of
+    # the report held the runner past the job's time limit).
+    ids=["over-the-cap", "empty", "plain-http"],
 )
 def test_the_installer_download_is_https_and_capped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: bytes, final: str, error: str
@@ -697,7 +702,10 @@ def test_the_cli_says_when_windows_starts_the_pending_version(
     `aelix` starts the new version once every aelix of the old one has ended."""
 
     _version(monkeypatch)
-    monkeypatch.setattr(uc, "detect_install_method", lambda **_: InstallMethod.INSTALL_SH)
+    # The install this platform can update from inside aelix: an install.sh plan is
+    # refused on Windows (CI: exit 1 on all four windows-latest jobs).
+    method = InstallMethod.INSTALL_PS1 if sys.platform == "win32" else InstallMethod.INSTALL_SH
+    monkeypatch.setattr(uc, "detect_install_method", lambda **_: method)
     monkeypatch.setattr(su, "run_plan_foreground", lambda plan: su.Outcome(0, None))
     monkeypatch.setattr(su, "launcher_for", lambda version, **_k: "C:\\v\\9.9.9\\aelix.exe")
     monkeypatch.setattr(su, "is_pending", lambda launcher, **_k: True)
