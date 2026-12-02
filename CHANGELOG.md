@@ -92,6 +92,14 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
   bash and dash). A closed terminal (HUP) now cleans up and exits 129; dash used to
   leave the download directory.
 
+- **install.ps1's switch waiter gets a park root at a drive root whole
+  (#941).** When an aelix from before #934 still ran, the line left the
+  new version pending and started a hidden waiter with its paths in quotes; with
+  `UV_TOOL_DIR=D:\tools` the park root is `D:\`, whose backslash escaped the closing
+  quote, and the waiter got `D:"` with the next path glued on. Trailing backslashes
+  are now doubled before the quote (`test_install_ps1_waiter_quote.py`, under pwsh
+  on macOS, whose `Start-Process` splits by the Windows rules too).
+
 - **Re-running the install line while aelix runs works, and the open sessions keep
   running (#934, ADR-0322).** On Windows the line stopped with `os error 5` or `32`
   when an aelix session was open, after uv had already deleted half of aelix's
