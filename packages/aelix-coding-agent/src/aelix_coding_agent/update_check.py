@@ -3,7 +3,9 @@
 A user who installs ``v0.1.0-beta.1`` has no way to learn that ``beta.2`` exists.
 Adding the notice later does not reach them — it reaches whoever installs after
 it ships. So the notice is the part that has to be in the first tag; performing
-the update can follow, because by then everyone will hear about it.
+the update can follow, because by then everyone will hear about it. It followed
+in #124 (ADR-0323): ``aelix --update`` and the TUI's launch dialog run the
+command this module names, from ``self_update.py``.
 
 WHY THE COMMAND IS DETECTED AND NOT A CONSTANT. There is no upgrade command that
 works for every install, and the wrong one is worse than none. Measured on real
@@ -15,11 +17,17 @@ sandboxes built from local wheels:
   replays it (``Failed to read --find-links directory``); and the ``==$version``
   pin the checksum gate depends on makes uv answer ``Nothing to upgrade``.
 * uv's own suggested remedy, ``uv tool install aelix@latest``, resolves from
-  PyPI — where ``aelix`` is today a reservation placeholder whose summary reads
-  "Placeholder, no code yet". Measured: it installs the placeholder, finds no
-  entry points, prints "No executables ... removing tool", and leaves
-  ``uv tool list`` empty. Following that hint DELETES the user's aelix.
-* ``pip install -U aelix`` reaches the same placeholder.
+  PyPI. Until ``0.1.0b2`` was published there, PyPI's ``aelix`` was a
+  reservation placeholder (``0.0.0a0``, "Placeholder, no code yet"); measured
+  then, the command installed it, found no entry points, printed "No
+  executables ... removing tool" and left ``uv tool list`` empty, so following
+  that hint DELETED the user's aelix. PyPI has carried the real releases since
+  (``0.1.0b2``, ``0.1.0`` and ``0.1.1``, PyPI's JSON API read on 2026-12-02, #124),
+  so it installs aelix now, but outside the installer's ``SHA256SUMS`` gate, and
+  over an install-line install it replaces uv's tool-path link with a directory
+  of its own (ADR-0322 M15, measured with ``uv tool install --force``).
+* ``pip install -U aelix`` resolved the same placeholder then. For a pip install
+  it resolves the real release now.
 
 So this module detects how the process was installed and prints the one command
 that is right for it — and stays silent for a git checkout, where any advice
@@ -44,10 +52,12 @@ failed *check* is worse than no check.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import sys
+import tempfile
 import urllib.request
 from dataclasses import dataclass
 from enum import StrEnum
@@ -155,6 +165,55 @@ def _parse(raw: str) -> Any:
         return None
 
 
+def tag_names_version(tag: str, version: str) -> bool:
+    """Whether *tag* is exactly ``v`` + *version*, compared PEP 440-normalised.
+
+    #124 (ADR-0323): the feed now decides what runs, and both installers fetch
+    their assets by the tag, so an entry whose tag names another release
+    (``version: 0.1.2`` with ``tag: v0.1.0``, a downgrade) or a moving one
+    (``stable``) is not a release to install. ``v0.1.0-beta.1`` names
+    ``0.1.0b1``: one release, two spellings (:func:`_parse`).
+    """
+
+    if not (tag.startswith("v") and tag[1:2].isdigit() and _TAG_SHAPE.fullmatch(tag)):
+        return False
+    try:
+        from packaging.version import InvalidVersion, Version
+    except Exception:  # noqa: BLE001 — no comparator, no opinion
+        return False
+    try:
+        return Version(tag[1:]) == Version(version)
+    except InvalidVersion:
+        return False
+
+
+def usable_releases(feed: dict[str, Any]) -> list[Release]:
+    """The feed's ``latest`` and ``latestStable`` entries that name a release one can install.
+
+    An entry counts when its version, tag and URL are strings, its version
+    parses and its tag names it (:func:`tag_names_version`). Whether it is a
+    prerelease is read from the version itself, not from the feed's
+    ``prerelease`` flag (#124: ``0.2.0b1`` marked ``prerelease: false`` was
+    offered to a stable install).
+    """
+
+    found: list[Release] = []
+    for key in ("latest", "latestStable"):
+        entry = feed.get(key)
+        if not isinstance(entry, dict):
+            continue
+        version = entry.get("version")
+        tag = entry.get("tag")
+        url = entry.get("url")
+        if not (isinstance(version, str) and isinstance(tag, str) and isinstance(url, str)):
+            continue
+        parsed = _parse(version)
+        if parsed is None or not tag_names_version(tag, version):
+            continue
+        found.append(Release(version=version, tag=tag, prerelease=parsed.is_prerelease, url=url))
+    return found
+
+
 def choose_release(current: str, feed: dict[str, Any]) -> Release | None:
     """The release to offer, or ``None`` to say nothing.
 
@@ -168,36 +227,16 @@ def choose_release(current: str, feed: dict[str, Any]) -> Release | None:
     * On a stable, only newer STABLES are eligible. That user opted out of the
       train; offering them ``0.2.0b1`` would nag every stable user the moment
       any beta is cut. ``AELIX_VERSION`` is how they opt back in.
+
+    Only :func:`usable_releases` take part (#124): an entry whose tag does not
+    name its version is skipped, and a prerelease is one by its version.
     """
 
     cur = _parse(current)
     if cur is None:
         return None
 
-    candidates: list[Release] = []
-    for key in ("latest", "latestStable"):
-        entry = feed.get(key)
-        if not isinstance(entry, dict):
-            continue
-        version = entry.get("version")
-        tag = entry.get("tag")
-        url = entry.get("url")
-        if not (
-            isinstance(version, str) and isinstance(tag, str) and isinstance(url, str)
-        ):
-            continue
-        parsed = _parse(version)
-        if parsed is None or not (parsed > cur):
-            continue
-        candidates.append(
-            Release(
-                version=version,
-                tag=tag,
-                prerelease=bool(entry.get("prerelease", False)),
-                url=url,
-            )
-        )
-
+    candidates = [c for c in usable_releases(feed) if _parse(c.version) > cur]
     if not cur.is_prerelease:
         candidates = [c for c in candidates if not c.prerelease]
     if not candidates:
@@ -240,8 +279,90 @@ def _is_editable(direct_url: Path | None) -> bool:
         data = json.loads(direct_url.read_text(encoding="utf-8"))
     except Exception:  # noqa: BLE001
         return False
-    info = data.get("dir_info")
+    # #124: valid JSON that is not an object (``[]``) raised AttributeError here.
+    info = data.get("dir_info") if isinstance(data, dict) else None
     return isinstance(info, dict) and bool(info.get("editable", False))
+
+
+def versions_root(platform: str | None = None) -> Path | None:
+    """Where the install line keeps its versions (ADR-0322 D1), or ``None`` when unknown.
+
+    ``%LOCALAPPDATA%\\aelix\\versions`` on Windows and
+    ``${XDG_DATA_HOME:-$HOME/.local/share}/aelix/versions`` elsewhere, as the
+    installers spell it (an empty ``XDG_DATA_HOME`` counts as unset).
+    """
+
+    platform = sys.platform if platform is None else platform
+    if platform == "win32":
+        base = os.environ.get("LOCALAPPDATA", "")
+        return Path(base) / "aelix" / "versions" if base else None
+    data = os.environ.get("XDG_DATA_HOME", "")
+    if not data:
+        home = os.environ.get("HOME", "")
+        if not home:
+            return None
+        data = os.path.join(home, ".local", "share")
+    return Path(data) / "aelix" / "versions"
+
+
+def is_inside(path: str | os.PathLike[str], root: Path | None) -> bool:
+    """Whether *path* is *root* or under it, both with their links resolved."""
+
+    if root is None:
+        return False
+    try:
+        real = os.path.realpath(path)
+        base = os.path.realpath(root)
+        return os.path.commonpath([real, base]) == base
+    except (OSError, ValueError):  # another drive on Windows, or no path
+        return False
+
+
+def _pipx_metadata(path: Path) -> bool | None:
+    """``True`` for a pipx metadata file, ``False`` for an empty or invalid one, ``None`` for none."""
+
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return False
+    return isinstance(data, dict) and ("main_package" in data or "pipx_metadata_version" in data)
+
+
+def _receipt_method(receipt: Path, platform: str) -> InstallMethod | None:
+    """What a ``uv-receipt.toml`` says, or ``None`` for no receipt or one that does not parse.
+
+    #124 (ADR-0323): read with ``tomllib``, not by substring, since the answer
+    now decides what runs. A ``directory`` source on the ``aelix`` requirement
+    is a checkout. The install line's install is one that passed
+    ``--find-links`` (the receipt's ``[tool.options]``) or that lives under the
+    versions directory (ADR-0322); anything else, including a plain
+    ``uv tool install aelix==X`` (an ``==`` pin alone), is a ``uv tool`` install.
+    """
+
+    if not receipt.is_file():
+        return None
+    import tomllib
+
+    try:
+        data = tomllib.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return None
+    tool = data.get("tool")
+    if not isinstance(tool, dict):
+        return None
+    requirements = tool.get("requirements")
+    for req in requirements if isinstance(requirements, list) else []:
+        if isinstance(req, dict) and req.get("name") == "aelix":
+            source = req.get("directory")
+            if isinstance(source, str) and source:
+                return InstallMethod.CHECKOUT
+    options = tool.get("options")
+    find_links = options.get("find-links") if isinstance(options, dict) else None
+    if find_links or is_inside(receipt.parent, versions_root(platform)):
+        return InstallMethod.INSTALL_PS1 if platform == "win32" else InstallMethod.INSTALL_SH
+    return InstallMethod.UV_TOOL
 
 
 def detect_install_method(*, platform: str | None = None) -> InstallMethod:
@@ -250,11 +371,18 @@ def detect_install_method(*, platform: str | None = None) -> InstallMethod:
     The evidence, in the order it is decisive:
 
     ``direct_url.json`` with ``dir_info.editable``  -> a checkout
-    ``sys.prefix/pipx_metadata.json``               -> pipx
-    ``sys.prefix/uv-receipt.toml``                  -> a uv tool install, and its
-        contents separate the installers (which pin ``==`` and pass
-        ``--find-links``) from a plain ``uv tool install aelix``
+    ``sys.prefix/pipx_metadata.json``               -> pipx (an empty or invalid
+        one only when no ``uv-receipt.toml`` parses, #124)
+    ``sys.prefix/uv-receipt.toml``                  -> a uv tool install, read
+        with ``tomllib`` (:func:`_receipt_method`): a ``directory`` source is a
+        checkout, ``--find-links`` or a prefix under the versions directory is
+        the install line's, anything else (an ``==`` pin alone too) is
+        ``uv tool``
     ``INSTALLER`` == ``pip``                        -> pip
+
+    #124 (ADR-0323): this answer now decides what ``aelix --update`` and the
+    launch dialog run, so any failure in reading the evidence is ``UNKNOWN``,
+    which runs nothing.
 
     The two installers write the same receipt, so ``platform`` (default
     ``sys.platform``) tells them apart: on Windows the installer to re-run is
@@ -265,40 +393,37 @@ def detect_install_method(*, platform: str | None = None) -> InstallMethod:
 
     if platform is None:
         platform = sys.platform
+    try:
+        return _detect(platform)
+    except Exception:  # noqa: BLE001 — #124: whatever went wrong, the answer is "unknown"
+        return InstallMethod.UNKNOWN
+
+
+def _detect(platform: str) -> InstallMethod:
     installer, direct_url = _dist_files()
     if _is_editable(direct_url):
         return InstallMethod.CHECKOUT
 
     prefix = Path(sys.prefix)
-    try:
-        if (prefix / "pipx_metadata.json").is_file():
-            return InstallMethod.PIPX
-        receipt = prefix / "uv-receipt.toml"
-        if receipt.is_file():
-            text = receipt.read_text(encoding="utf-8", errors="replace")
-            # A local-directory tool install records the directory it came from;
-            # that is a checkout by another name and must not be "upgraded".
-            if "directory" in text:
-                return InstallMethod.CHECKOUT
-            # The installers' signature: they pin an exact version so the
-            # SHA256SUMS gate is load-bearing, and install from a --find-links dir.
-            if "find-links" in text or "==" in text:
-                if platform == "win32":
-                    return InstallMethod.INSTALL_PS1
-                return InstallMethod.INSTALL_SH
-            return InstallMethod.UV_TOOL
-    except Exception:  # noqa: BLE001
-        return InstallMethod.UNKNOWN
+    pipx = _pipx_metadata(prefix / "pipx_metadata.json")
+    if pipx:
+        return InstallMethod.PIPX
+    # An empty or invalid pipx file does not outrank a uv receipt that parses
+    # (#124); with no receipt it is still pipx, as before.
+    by_receipt = _receipt_method(prefix / "uv-receipt.toml", platform)
+    if by_receipt is not None:
+        return by_receipt
+    if pipx is not None:
+        return InstallMethod.PIPX
+    if (prefix / "uv-receipt.toml").is_file():
+        return InstallMethod.UNKNOWN  # a receipt that does not parse
 
-    try:
-        if (
-            installer is not None
-            and installer.is_file()
-            and installer.read_text(encoding="utf-8").strip() == "pip"
-        ):
-            return InstallMethod.PIP
-    except Exception:  # noqa: BLE001
-        return InstallMethod.UNKNOWN
+    if (
+        installer is not None
+        and installer.is_file()
+        and installer.read_text(encoding="utf-8").strip() == "pip"
+    ):
+        return InstallMethod.PIP
     return InstallMethod.UNKNOWN
 
 
@@ -437,13 +562,38 @@ def write_cache(
 
     path = _cache_path(agent_dir)
     payload = {"version": _CACHE_VERSION, **data}
+    tmp: str | None = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        # A temporary file of its own in the same directory (#124): two aelix
+        # processes writing at once never share one, and os.replace stays a
+        # rename on one file system.
+        fd, tmp = tempfile.mkstemp(prefix=".update_check.", suffix=".tmp", dir=path.parent)
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write(json.dumps(payload, indent=2))
         os.replace(tmp, path)
+        tmp = None
     except Exception:  # noqa: BLE001
         return
+    finally:
+        if tmp is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+
+
+def update_cache(
+    changes: dict[str, Any], agent_dir: str | os.PathLike[str] | None = None
+) -> None:
+    """Write *changes* over what the cache holds, keeping every other key. Never raises.
+
+    #124 (ADR-0323): the cache also holds the launch dialog's answers
+    (``skipped_version``, ``deferred``), and :func:`write_cache` replaces the
+    whole file, so a check that wrote only its own keys forgot them.
+    """
+
+    merged = {key: value for key, value in read_cache(agent_dir).items() if key != "version"}
+    merged.update(changes)
+    write_cache(merged, agent_dir)
 
 
 def is_due(cache: dict[str, Any], now: float) -> bool:
@@ -497,7 +647,9 @@ def check_for_update(
             fetched = None
         if isinstance(fetched, dict):
             feed = fetched
-        write_cache(
+        # Merged into what the file holds, so a version the user skipped or put
+        # off in the launch dialog survives the check (#124, ADR-0323).
+        update_cache(
             {"last_checked_at": now, "feed": feed if feed is not None else cache.get("feed")},
             agent_dir,
         )
@@ -534,7 +686,12 @@ __all__ = [
     "choose_release",
     "detect_install_method",
     "is_due",
+    "is_inside",
     "read_cache",
+    "tag_names_version",
+    "update_cache",
     "upgrade_command",
+    "usable_releases",
+    "versions_root",
     "write_cache",
 ]

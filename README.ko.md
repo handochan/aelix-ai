@@ -80,7 +80,8 @@ CLI만 — POSIX에서만 됩니다), `AELIX_PYTHON`은 인터프리터를 요�
 실행하면 됩니다. aelix가 실행 중이어도 됩니다: 릴리스마다 실행 중인 것 옆에 설치하고 실행이
 확인되면 전환하며(Windows에서 #934 이전 설치로부터 처음 넘어갈 때는 그 설치의 열린 세션이
 닫힌 뒤), 열린 세션은 재시작할 때까지 원래 버전으로 돕니다(#934,
-[ADR-0322](docs/decisions/0322-the-install-line-installs-beside-the-running-aelix-and-switches.md)). 그리고 `aelix extension install`로 설치한 확장은 새 환경으로 옮겨 담습니다.
+[ADR-0322](docs/decisions/0322-the-install-line-installs-beside-the-running-aelix-and-switches.md)). `aelix --update`가 이 줄을 최신 릴리스로 고정해 대신 실행하고(`uv tool`·`pipx`·`pip` 설치는 그 업그레이드 명령), 새 릴리스가 나오면 TUI가 업데이트할지 묻고, 설치가 끝나면 같은 세션으로 재시작할지 묻습니다(#124,
+[ADR-0323](docs/decisions/0323-aelix-update-and-the-launch-dialog-run-the-install-command-and-restart.md)). 그리고 `aelix extension install`로 설치한 확장은 새 환경으로 옮겨 담습니다.
 옮기지 못한 확장은 이름과 함께 알려 줍니다. 파일·엔트리 포인트·의존성이 전과 달라진
 확장에는 다시 설치하는 명령을, 출처가 사라진 확장에는 명령이 없는 이유를 붙이고, 새
 릴리스와 함께 uv가 설치하지 못한 확장은 uv 자체 메시지 바로 뒤에

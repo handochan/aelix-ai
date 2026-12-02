@@ -82,6 +82,11 @@ release is installed beside the one that runs and switched to once it starts (on
 Windows, coming from an install made before #934, once that install's open sessions
 close), and open sessions keep their version until you restart them (#934,
 [ADR-0322](docs/decisions/0322-the-install-line-installs-beside-the-running-aelix-and-switches.md)).
+`aelix --update` runs that line for you, pinned to the newest release (or the
+upgrade command of a `uv tool`, `pipx` or `pip` install), and when a new release is
+out the TUI asks whether to update and, once it is installed, whether to restart
+into it on the same session (#124,
+[ADR-0323](docs/decisions/0323-aelix-update-and-the-launch-dialog-run-the-install-command-and-restart.md)).
 If another `aelix` comes first on your `PATH` (an activated virtual environment's,
 say), the line names it instead of saying `done` (#937).
 It carries over the

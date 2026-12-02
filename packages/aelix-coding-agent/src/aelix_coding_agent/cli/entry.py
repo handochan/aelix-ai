@@ -3019,13 +3019,13 @@ async def _async_main(argv: list[str], startup: contextlib.AsyncExitStack) -> in
 
     export_if_offline(parsed.offline)  # --offline; the env names: see above
 
-    # === Help / version short-circuit ========================================
-    if parsed.help:
-        print_help()
-        return 0
-    if parsed.version:
-        print(VERSION)
-        return 0
+    # === Help / version / --update short-circuit ============================
+    # #124 (ADR-0323): ``--update`` updates aelix and exits, as --help and
+    # --version exit, and never with a mode, a prompt or a session. One branch
+    # here for the three (``_help_version_or_update``, at the end of the file).
+    early_exit = await _help_version_or_update(parsed, argv)
+    if early_exit is not None:
+        return early_exit
 
     # === --continue flag validation (Sprint 6h₈ §D) =========================
     # Sprint 6h₈ W5 MAJOR-2 fold-in: validate BEFORE the ``--list-models``
@@ -5648,6 +5648,11 @@ def main_sync() -> None:
     encodable stdout.
     """
     ended: list[tuple[asyncio.Task[Any], int]] = []  # #712, _ctrl_c_in_an_extension
+    # #124 (ADR-0323): the arguments and the environment a restart starts the
+    # new aelix with, taken before ``load_dotenv`` adds the cwd ``.env``'s keys.
+    from aelix_coding_agent.self_update import after_run, note_launch
+
+    note_launch(sys.argv[1:])
     harden_stdio()
     _inject_truststore()
     load_dotenv()
@@ -5699,7 +5704,10 @@ def main_sync() -> None:
         sys.stderr.flush()
         sys.stderr.buffer.write(startup_frames[0])
         sys.stderr.buffer.flush()
-    sys.exit(exit_code)
+    # #124 (ADR-0323): the TUI's "Restart now" starts the new aelix here, after
+    # ``asyncio.run`` returned (the turn settled, ``session_shutdown`` run, the
+    # terminal restored); POSIX does not come back from it.
+    sys.exit(after_run(exit_code))
 
 
 _STARTUP_LOCK_FRAMES: contextvars.ContextVar[list[bytes] | None] = contextvars.ContextVar(
@@ -6429,3 +6437,30 @@ __all__ = [
 def _live_harness_of(host: dict[str, Any]) -> AgentHarness | None:
     runtime: AgentSessionRuntime | None = host.get("runtime")
     return runtime.harness if runtime is not None else None
+
+
+async def _help_version_or_update(parsed: Args, argv: list[str]) -> int | None:
+    """``--help``, ``--version`` or ``--update``: the exit status; ``None`` for a run.
+
+    #124 (ADR-0323): ``--update`` is read from the raw arguments before ``--``
+    (the parser keeps an unknown ``--flag`` as an extension's). It runs alone:
+    with anything but ``--offline`` it is a usage error (``self_update.run_cli``).
+    It runs here, on the main thread, holding the loop (nothing else runs yet):
+    in a worker thread a Ctrl+C reached only the loop, which cancelled this
+    task while the worker went on and could still start the installer, and the
+    run ended in a 51-line traceback (round 1, F1 and X2). ``run_cli`` puts
+    Python's own SIGINT handler in place of the loop's for its length.
+    """
+
+    if parsed.help:
+        print_help()
+        return 0
+    if parsed.version:
+        print(VERSION)
+        return 0
+    options = argv[: argv.index("--")] if "--" in argv else argv
+    if "--update" not in options:
+        return None
+    from aelix_coding_agent.self_update import run_cli
+
+    return run_cli(argv)

@@ -42,6 +42,19 @@
 > 46445947643 and, on the installers after review round 2, 46515923138). Still CI only: no Windows desk has run it, and the first move from
 > an older install waits for that install's sessions to close.
 
+> **`aelix --update` and the restart (2026-12-02, #124, ADR-0323).** Not run on
+> Windows at all: the `install.ps1` command `aelix --update` runs
+> (`Get-Content -Raw <file> | Invoke-Expression` under `powershell`), the restart
+> that starts the new `aelix.exe` and waits for it with Ctrl+C ignored, a background
+> update outliving the TUI in a new process group, and the lookup of a pending
+> version are stand-in tests and code reading. macOS ran it live (a real install
+> line in a scratch `HOME`, and the TUI in a pty with the update stubbed). Fix
+> round 1 adds, still not run on Windows: the `try … finally` that removes a
+> background update's download (pwsh 7 on macOS kept `exit 3` and removed it;
+> Windows PowerShell 5.1 not run) and the doubled PowerShell quotes (pwsh 7's
+> parser on macOS only). Ctrl+C during `aelix --update`, the restart after a real
+> model's turn and SIGTERM after "Restart now" ran live on macOS.
+
 > **Extension CLI (2026-11-20, #806, #807, #814).** The shared installer now
 > supplies `--no-index` for offline path and Git installs without a configured
 > index, maps nonzero uninstall child statuses to exit `1`, and refuses an

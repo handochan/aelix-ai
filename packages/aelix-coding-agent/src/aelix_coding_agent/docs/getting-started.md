@@ -155,6 +155,52 @@ Extras:
 
 ### Upgrading and uninstalling
 
+`aelix --update` does it for you (#124,
+[ADR-0323](https://github.com/handochan/aelix-ai/blob/main/docs/decisions/0323-aelix-update-and-the-launch-dialog-run-the-install-command-and-restart.md)):
+it reads the release feed at once, says so and exits 0 when you are up to date, and
+otherwise prints `aelix <yours> -> <new>` and runs the update for the way aelix was
+installed: this install line, pinned to the new release's tag (`AELIX_VERSION`),
+`uv tool upgrade aelix`, `pipx upgrade aelix` or `pip install -U aelix`. It counts
+the update only when `aelix --version` then prints the new version (otherwise it
+exits 1 and says what it printed); when the installer fails, it exits with the
+installer's status. A feed entry whose tag is not `v` + its version is not a release
+it runs, and a feed with none it can run is a feed it could not read (exit 1). A
+source checkout and an install aelix cannot identify run nothing. On Windows it runs
+only for an `install.ps1` install; close every aelix and run the command it names
+for the others. With an install made before #934 the new version then waits until
+every open aelix of the old one has ended, and it says so. Ctrl+C stops it with one
+line and exit 130: before the installer starts, nothing runs; once it runs, the
+installer gets the Ctrl+C too and aelix waits for it to end. It takes no other
+option but `--offline`, which makes it read nothing and exit 1. Measured live on
+macOS in a scratch `HOME`: from `0.1.0` installed by this line, it ran this line
+pinned to `v0.1.1` and `aelix --version` went from `0.1.0` to `0.1.1`.
+
+When the launch check finds a newer release and this install's update can run here,
+the TUI asks once it has started (after the first-run setup, and behind any dialog
+that is open): **Update now**, **Not now** or **Skip this version**. For its first
+half second on screen, Enter, a digit or a row's letter does not answer it, so what
+you were typing does not choose for you; the arrow keys move at once, and Esc or
+Ctrl+C answers *Not now* at once. *Not now*, and *Update now* too, put it off for
+that version for a day (until then the launch notice names `aelix --update`); *Skip
+this version* never asks about that version again, and a newer one asks. *Update
+now* runs this install line in the background while you go on working, with a
+status line and its output in `~/.aelix/agent/update.log`; when it worked, a
+second dialog says the new version takes effect after a restart and offers
+**Restart now**, which waits until no answer is running (one an extension started
+too), then closes aelix and opens the session it was on in the new version, with
+the model, provider and thinking level it had then (when you started aelix with
+`--api-key`, only the `--model`, `--provider` and `--thinking` you typed) and the
+other options you started it with. With text in the editor it does not close, and keeps the text; the
+new version starts the next time you start aelix. A SIGTERM or a closed terminal
+after **Restart now** ends aelix without restarting it. A `uv tool`, `pipx` or `pip`
+install replaces the files the session runs from, so for those *Update now* asks
+once more, **Update and restart** or **Not now**, and only then closes the session,
+updates in the terminal and opens it again; it closes nothing when its input or
+output is not a terminal, and names the command to run instead. The update needs
+`uv` (or `pipx`) on `PATH` for those installs; without it the launch notice names
+the command. `checkForUpdates: false` and `--offline` turn the check, the notice
+and the dialog off; `-p`, `--mode json` and `--mode rpc` never check or ask.
+
 Re-run the same `curl … | sh` line to upgrade: it resolves the newest release and
 re-runs the whole checksum-verified install. **It works while aelix runs** (#934,
 [ADR-0322](https://github.com/handochan/aelix-ai/blob/main/docs/decisions/0322-the-install-line-installs-beside-the-running-aelix-and-switches.md)):
@@ -309,9 +355,10 @@ $env:AELIX_VERSION = 'vX.Y.Z'
 irm https://raw.githubusercontent.com/handochan/aelix-ai/main/install.ps1 | iex
 ```
 
-On an `install.ps1` install the launch-time update notice prints a one-line
-form of the same thing. Like the install line above, it runs from `cmd.exe` and
-from PowerShell:
+Until #124 the launch-time update notice of an `install.ps1` install printed a
+one-line form of the same thing; it now asks and runs the line itself, or names
+`aelix --update` (ADR-0323). To run that form yourself: like the install line
+above, it runs from `cmd.exe` and from PowerShell:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -c "Set-Item env:AELIX_VERSION 'vX.Y.Z'; irm https://raw.githubusercontent.com/handochan/aelix-ai/main/install.ps1 | iex"

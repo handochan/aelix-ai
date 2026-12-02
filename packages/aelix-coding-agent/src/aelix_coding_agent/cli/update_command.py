@@ -17,7 +17,8 @@ __all__ = ["run_update_command"]
 
 _USAGE = (
     "usage: aelix update --models\n"
-    "  --models   refresh the model catalogs now (the published catalog of new models)"
+    "  --models   refresh the model catalogs now (the published catalog of new models)\n"
+    "To update aelix itself: aelix --update"
 )
 
 

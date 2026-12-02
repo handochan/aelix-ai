@@ -46,6 +46,11 @@ _KERNEL_FORBIDDEN = ("aelix_agents",)
 _SPAWN_ALLOWLIST = (
     "rpc/rpc_client.py",
     "tools/",
+    # #124 (ADR-0323), amended deliberately: ``aelix --update`` and the TUI's
+    # "Update now" run the installer (or ``uv tool``/``pipx``/``pip``) for aelix
+    # itself. No agent, no child argv, no delegation: nothing in ``aelix_agents``
+    # could own it, and the update has no subagent runtime to choose.
+    "self_update.py",
 )
 
 # ``create_subprocess_exec`` / ``subprocess.Popen`` / ``os.fork``.
@@ -112,6 +117,9 @@ _PRODUCT_CORE_CAP_ALLOWLIST = frozenset(
         # request silently. It is the CHILD's wire, in product core because print mode
         # writes it; it bounds no delegation (not concurrency, time, task size or budget),
         # and no subagent runtime chooses it. Amended deliberately.
+        "MAX_INSTALLER_BYTES",  # self_update.py — #124 (ADR-0323): a read bound on
+        # the one installer script ``aelix --update`` downloads, the same posture as
+        # ``MAX_FEED_BYTES`` above toward a remote document. Not a delegation cap.
         "MAX_PROMPT_FILE_BYTES",  # cli/system_prompt_files.py — #287's regular
         # local prompt-file read bound, shared with explicit prompt-file flags.
         # It cannot limit delegated tasks or spawn behavior; it prevents a

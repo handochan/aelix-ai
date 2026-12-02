@@ -71,7 +71,7 @@ from aelix_coding_agent.tui.activity_tracker import (
     SessionActivityTracker,
     derive_resumed_activity,
 )
-from aelix_coding_agent.tui.chrome import AelixChrome, BlankRowAbove, SoftWrapped
+from aelix_coding_agent.tui.chrome import AelixChrome, BlankRowAbove
 from aelix_coding_agent.tui.commands import (
     BUILTIN_COMMANDS,
     BuiltinCommand,
@@ -810,6 +810,9 @@ async def _commit_update_notice(
 ) -> None:
     """Say one line if a newer release exists. Say nothing otherwise.
 
+    #124: nothing either when the launch dialog will ask about that release
+    (``tui/update_offer.py``) or the user skipped it in that dialog.
+
     SILENT ON EVERY FAILURE — offline, DNS, timeout, a 404, malformed JSON, an
     unparseable version. Each of those is "no information", and a startup
     complaint about a failed *check* is worse than no check at all. It is also
@@ -829,19 +832,16 @@ async def _commit_update_notice(
     if notice is None:
         return
     try:
-        rel = notice.release
-        lines = [
-            Text(
-                f"✨ Aelix {rel.version} is available (you have {notice.current}).",
-                style="cyan",
-            )
-        ]
-        if notice.command:
-            lines.append(Text(f"   {notice.command}", style="bold"))
-        lines.append(Text(f"   {rel.url}", style="dim"))
-        from rich.console import Group
+        # #124 (ADR-0323): ``None`` when the launch dialog asks about this release
+        # instead (``tui/update_offer.start_update_offer``, after the onboarding)
+        # or the user skipped it; otherwise the notice line, naming ``aelix --update``
+        # where this install can run it, soft-wrapped so a copied command is whole (#386).
+        from aelix_coding_agent.tui.update_offer import notice_renderable
 
-        commit(SoftWrapped(Group(*lines)))  # copied, so never hard-wrapped (#386)
+        shown = notice_renderable(notice)
+        if shown is None:
+            return
+        commit(shown)
     except Exception:  # noqa: BLE001
         return
 
@@ -2909,7 +2909,7 @@ async def run_tui(
             if sig is None:
                 continue
             with contextlib.suppress(NotImplementedError, RuntimeError):
-                loop.add_signal_handler(sig, _handle_signal)
+                loop.add_signal_handler(sig, _dropping_a_restart(_handle_signal))
                 signals_installed.append(sig)
 
     unsubscribe_holder: dict[str, Callable[[], None] | None] = {"u": None}
@@ -4351,16 +4351,16 @@ async def run_tui(
         # re-announce itself; and this block is straight-line and reachable
         # from nowhere else, so it is once-per-process by construction.
         await _commit_update_notice(update_task, _commit)
-        # Issue #23 — first-run onboarding. Straight-line and reachable from
-        # nowhere else, so it is once-per-process by construction: /new,
-        # /resume and /fork rebuild the harness but never re-enter run_tui.
-        # Nothing persists a "seen" flag either — the moment any credential
-        # exists the entry.py predicate is False forever. Suppressed so a
+        # Issue #23 — first-run onboarding, once per process by construction
+        # (/new, /resume and /fork never re-enter run_tui; no "seen" flag: any
+        # credential makes the entry.py predicate False). Suppressed so a
         # failure here can never keep the user out of their REPL.
         if first_run_login:
             with contextlib.suppress(Exception):
                 await _run_first_run_onboarding()
-        await _input_loop(
+        # #124 (ADR-0323) — the update dialog, after it, behind any open dialog.
+        _start_update_offer(update_task, out_chrome, _commit, runtime_host, mid_turn_tasks)
+        await _settling_a_restart(runtime_host, _input_loop(
             runtime_host,
             out_chrome,
             output_queue,
@@ -4382,7 +4382,7 @@ async def run_tui(
             mid_turn_tasks=mid_turn_tasks,
             queue_line=lambda kind, line, expanded: _enqueue(kind, line, expanded=expanded),
             jobs_ui=jobs_ui,
-        )
+        ))
     finally:
         # #722 — the waker stops listening before anything it reads is torn down.
         if jobs_ui is not None and jobs is not None:
@@ -5924,6 +5924,68 @@ async def _update_check_answer(task: asyncio.Task[Any], timeout: float) -> Any:
     if not done or task.cancelled():
         return None
     return task.result()
+
+
+def _start_update_offer(
+    task: asyncio.Task[Any] | None,
+    chrome: AelixChrome,
+    commit: Callable[[object], None],
+    runtime_host: Any,
+    tasks: set[asyncio.Task[None]],
+) -> None:
+    """#124 (ADR-0323): open the launch update dialog when the check's answer asks for it.
+
+    Imported here, not at the top: ``tui.update_offer`` pulls ``update_check``
+    in, which a launch with the check off never needs. Never raises.
+    """
+
+    try:
+        from aelix_coding_agent.tui.update_offer import start_update_offer
+
+        start_update_offer(task, chrome, commit, runtime_host, tasks)
+    except Exception:  # noqa: BLE001 — never let this keep a user out of the REPL
+        return
+
+
+def _settle_restart(runtime_host: Any) -> None:
+    """#124 (ADR-0323): fill a recorded restart in from the session the input loop ended on."""
+
+    from aelix_coding_agent.self_update import pending_restart
+
+    if pending_restart() is None:
+        return
+    try:
+        from aelix_coding_agent.tui.update_offer import settle_restart
+
+        settle_restart(runtime_host)
+    except Exception:  # noqa: BLE001 — an unsettled request never restarts
+        return
+
+
+async def _settling_a_restart(runtime_host: Any, input_loop: Awaitable[None]) -> None:
+    """#124 (ADR-0323): run the input loop, then fill a recorded "Restart now" in from
+    the session the loop ended on (a ``/new`` after the answer reopens that one).
+
+    A wrapper around the loop rather than a line after it in ``run_tui``, so no line
+    the citation lock names moves.
+    """
+
+    await input_loop
+    _settle_restart(runtime_host)
+
+
+def _dropping_a_restart(handler: Callable[[], None]) -> Callable[[], None]:
+    """#124 (ADR-0323): *handler* for SIGTERM and SIGHUP, which also drops a recorded
+    restart and refuses new ones (``self_update.note_signal_exit``): the signal ends aelix.
+    """
+
+    def handle() -> None:
+        from aelix_coding_agent.self_update import note_signal_exit
+
+        note_signal_exit()
+        handler()
+
+    return handle
 
 
 __all__ = ["run_tui"]
