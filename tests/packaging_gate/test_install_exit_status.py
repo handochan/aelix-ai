@@ -43,6 +43,11 @@ pytestmark = pytest.mark.skipif(
 
 _ROOT = Path(__file__).resolve().parents[2]
 _SH = _ROOT / "install.sh"
+#: SIGHUP by its POSIX number where ``signal`` has no such name: a parametrize list is
+#: built when the module is collected, which Windows does before the skip above
+#: applies (CI: "module 'signal' has no attribute 'SIGHUP'" on all four
+#: windows-latest jobs, and no other test ran there).
+_SIGHUP = getattr(signal, "SIGHUP", 1)
 #: The line after install.sh's traps, before which a row injects its own; the same in
 #: every tree since before #461, so a row run against an older install.sh fails on
 #: what it checks, not on a missing anchor.
@@ -187,7 +192,7 @@ def test_hup_removes_the_download_directory_and_exits_129(tmp_path: Path, shell:
 
 @pytest.mark.parametrize("shell", _SHELLS)
 @pytest.mark.parametrize(
-    ("sig", "status"), [(signal.SIGINT, 130), (signal.SIGTERM, 143), (signal.SIGHUP, 129)], ids=["INT", "TERM", "HUP"]
+    ("sig", "status"), [(signal.SIGINT, 130), (signal.SIGTERM, 143), (_SIGHUP, 129)], ids=["INT", "TERM", "HUP"]
 )
 def test_a_removal_that_fails_keeps_the_signal_status(
     tmp_path: Path, shell: str, sig: signal.Signals, status: int

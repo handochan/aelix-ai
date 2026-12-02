@@ -59,7 +59,13 @@ def _waiter_argv(tmp_path: Path, tool_link: str, park_root: str) -> list[str]:
         "Set-StrictMode -Version Latest\n$ErrorActionPreference = 'Stop'\n"
         + _start_switch_waiter()
         # A function is found before the cmdlet of its name: the real Start-Process,
-        # with printf in Windows PowerShell's place and the arguments as given.
+        # with printf in Windows PowerShell's place and the arguments as given; and
+        # Join-Path with a stand-in for an empty folder, since
+        # [Environment]::GetFolderPath('System') is empty on Linux (CI on ubuntu:
+        # Join-Path refused it) and /System on macOS, and the waiter's shell path is
+        # not used here.
+        + "function Join-Path { param([string]$Path, [string]$ChildPath) "
+        + "if (-not $Path) { $Path = '/' } Microsoft.PowerShell.Management\\Join-Path -Path $Path -ChildPath $ChildPath }\n"
         + "function Start-Process { param([string]$FilePath, [string]$WindowStyle, [string[]]$ArgumentList) "
         + "Microsoft.PowerShell.Management\\Start-Process -FilePath '/usr/bin/printf' "
         + f"-ArgumentList (@('[%s]\\n') + $ArgumentList) -RedirectStandardOutput {_q(str(out))} -Wait -NoNewWindow }}\n"
