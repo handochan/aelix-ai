@@ -770,7 +770,12 @@ function Start-SwitchWaiter {
     param([string]$Script, [string]$VRoot, [string]$ToolLink, [string]$ParkRoot)
     $path = Join-Path $VRoot '.waiter.ps1'
     [IO.File]::WriteAllText($path, $Script)
-    $quoted = @($path, $VRoot, $ToolLink, $ParkRoot) | ForEach-Object { '"' + $_ + '"' }
+    # Each path in quotes, its trailing backslashes doubled: by the Windows rules for a
+    # command line a backslash before a quote escapes it, so with UV_TOOL_DIR=D:\tools
+    # the park root D:\ went as "D:\" and reached the waiter as D:" with the next path
+    # glued on (#941; Start-Process under pwsh 7.6.5 on macOS, which
+    # splits by those rules too). 2n backslashes before a quote read back as n.
+    $quoted = @($path, $VRoot, $ToolLink, $ParkRoot) | ForEach-Object { '"' + ($_ -replace '(\\+)$', '$1$1') + '"' }
     $shell = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
     Start-Process -FilePath $shell -WindowStyle Hidden -ArgumentList (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File') + $quoted) | Out-Null
 }
