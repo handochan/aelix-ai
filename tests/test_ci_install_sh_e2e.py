@@ -778,3 +778,62 @@ def test_the_guides_uninstall_runs_on_the_links_and_uv_tool_uninstall_comes_last
         assert "[IO.FileAttributes]::ReparsePoint)) { Write-Host" in run
         assert run.index("ReparsePoint") < run.index('& cmd /c rmdir "$toolLink"')
         assert "if ($after -ne $before)" in run and "Get-Command aelix" in run
+
+
+def test_an_ubuntu_pass_downgrades_to_the_old_release_with_uv_0_11_19() -> None:
+    """#932: uv before 0.12 takes a pre-release only for a requirement that names one,
+    and every other pass bootstraps the newest uv, where the old release resolves, so
+    none of them could see the line stop on ``AELIX_VERSION=v0.1.0-beta.2`` with uv
+    0.11.19. This pass installs uv 0.11.19 from Astral's installer for that version
+    (install.sh's ``UV_VERSION`` takes the same installer since #464's fix round, but
+    only when no uv is on PATH, and this job has one), with GITHUB_PATH unset so no
+    later step runs it, and runs the guide's knob form with it first on PATH, after
+    the passes left v0.1.0. Its TMPDIR has a space in it (verify round 2's N5), so
+    with uv 0.11.19, which splits a ``--constraints`` path at a space, install.sh runs
+    uv from the download directory with the file's name there (#932's fix round): the
+    one pass that runs that path with a real uv."""
+
+    steps = _steps()
+    names = [str(s.get("name", "")) for s in steps]
+    i = next(k for k, n in enumerate(names) if n.startswith("Downgrade with uv 0.11.19 (pass 9 - "))
+    step, check = steps[i], steps[i + 1]
+    failed = next(k for k, n in enumerate(names) if n.startswith("Upgrade: a failed install keeps"))
+    assert failed < i < len(steps) - 1, "after the passes that leave v0.1.0, before the uninstall"
+    for s in (step, check):
+        assert s["if"] == "matrix.os == 'ubuntu-latest'", s["name"]
+        assert s["working-directory"] == "${{ runner.temp }}", s["name"]
+    lines = [ln.strip() for ln in step["run"].strip().splitlines()]
+    assert lines == [
+        'uv011="$RUNNER_TEMP/uv-0.11.19"',
+        'curl -LsSf https://astral.sh/uv/0.11.19/install.sh | env -u GITHUB_PATH UV_INSTALL_DIR="$uv011" '
+        "INSTALLER_NO_MODIFY_PATH=1 sh",
+        "test \"$(\"$uv011/uv\" --version | cut -d ' ' -f 2)\" = 0.11.19",
+        'mkdir -p "$RUNNER_TEMP/t mp"',
+        f'PATH="$uv011:$PATH" TMPDIR="$RUNNER_TEMP/t mp" AELIX_VERSION={PINNED_OLD_TAG} '
+        f"{_guide_knob_form().replace(RAW_URL, FILE_URL)}",
+    ], lines
+    assert check["name"].startswith("Assert what the script promised (pass 9 - ")
+    assert check["run"].strip() == 'sh "$GITHUB_WORKSPACE/.github/scripts/assert-install-sh.sh"'
+    assert check["env"]["E2E_EXPECT_TAG"] == PINNED_OLD_TAG
+    assert check["env"]["E2E_ARM"] == "pass 9 - v0.1.0-beta.2 with uv 0.11.19"
+    assert check["name"] == f"Assert what the script promised ({check['env']['E2E_ARM']})"
+
+
+def test_the_ps1_custom_directory_pass_fails_with_the_lookup_before_462() -> None:
+    """#462's Windows pass (Codex review Y6). The lookup before #462 prepended
+    ``USERPROFILE\\.local\\bin`` and asked for uv on PATH, and pass 1's bootstrap left
+    a uv.exe there, so the pass went green with that lookup restored. The step moves
+    that file aside for the install and puts it back after, so the old lookup finds no
+    uv (every other PATH entry holding uv.exe is off) and the step fails. Before
+    the fix round the file stayed."""
+
+    steps = _jobs()["install-ps1-e2e"]["steps"]
+    step = next(s for s in steps if str(s.get("name", "")).startswith("Install with uv off PATH and UV_INSTALL_DIR"))
+    lines = [ln.strip() for ln in step["run"].strip().splitlines()]
+    assert "$defaultUv = Join-Path $env:USERPROFILE '.local\\bin\\uv.exe'" in lines, lines
+    strip = next(k for k, ln in enumerate(lines) if ln.startswith("$env:Path = (@($env:Path -split ';'"))
+    aside = lines.index("if ($moved) { Move-Item -LiteralPath $defaultUv -Destination $aside }")
+    install = lines.index('& $shell -NoProfile -Command "Get-Content -Raw install.ps1 | Invoke-Expression"')
+    back = lines.index("if ($moved) { Move-Item -LiteralPath $aside -Destination $defaultUv }")
+    assert strip < aside < install < back, (strip, aside, install, back)
+    assert lines[install + 1] == "$code = $LASTEXITCODE" and lines[install + 2] == lines[back], lines

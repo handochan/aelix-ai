@@ -470,13 +470,22 @@ def test_the_install_is_install_sh_step_5_with_the_candidate_in_place_of_the_rel
     exactly those three."""
 
     installer = _installer_text("install.sh")
+    # Since #932's fix round the function is a subshell, with IFS at a newline and
+    # globbing off for the one-per-line $uv_constraints. It runs uv from $tmp only for
+    # $uv_cd, and there first makes a relative interpreter path and a relative
+    # UV_PYTHON_INSTALL_DIR full, neither of which the smoke has: its request is a
+    # version range, and its UV_PYTHON_INSTALL_DIR is under RUNNER_TEMP.
     m = re.search(
-        r'^install_aelix\(\) \{\n  ((?:[A-Z_]+="[^"\n]*" )+)\\\n'
-        r'    (uv tool install [^\n]*"\$target") "\$@"\n\}$',
+        r'^install_aelix\(\) \(\n  if \[ -n "\$uv_cd" \]; then\n'
+        r'    case "\$AELIX_PYTHON" in [^\n]*\n'
+        r'    case "\$\{UV_PYTHON_INSTALL_DIR-\}" in [^\n]*\n'
+        r'    cd "\$tmp" \|\| exit 1\n  fi\n  IFS=\'\n\'\n  set -f\n'
+        r'  ((?:[A-Z_]+="[^"\n]*" )+)\\\n'
+        r'    (uv tool install [^\n]*"\$target") "\$@"\n\)$',
         installer,
         re.MULTILINE,
     )
-    assert m, 'install.sh Step 5 no longer runs `<where> uv tool install ... "$target" "$@"`'
+    assert m, 'install.sh Step 5 no longer runs `<where> uv tool install ... "$target" "$@"` from $tmp'
     assert m[1].split() == [
         'UV_TOOL_DIR="$new_root"',
         'UV_TOOL_BIN_DIR="$new_root/bin"',
@@ -490,18 +499,41 @@ def test_the_install_is_install_sh_step_5_with_the_candidate_in_place_of_the_rel
     ), "install.sh Step 5 no longer installs with no carried requirement when there are none"
     assert 'target="aelix[$AELIX_EXTRAS]==$version"' in installer
     assert re.search(r'^AELIX_EXTRAS="\$\{AELIX_EXTRAS-tui\}"\s*$', installer, re.MULTILINE)
+    # $uv_constraints with a uv from 0.5.6 on and no UV_CONSTRAINT: the file by its
+    # full path, or by its name in $tmp where uv runs from there (#932's fix round).
+    # The smoke bootstraps the newest uv, sets no UV_CONSTRAINT, and runs uv where it
+    # wrote the file, so the file's name there is that full path.
+    assert 'uv_constraints="--constraints\n$tmp/constraints.txt"\n' in installer
     want = (
         m[2]
+        .replace("$uv_constraints", "--constraints candidate-constraints.txt")
         .replace('"$tmp"', '"$DIST"')
         .replace('"$AELIX_PYTHON"', '"$PYTHON_REQUEST"')
         .replace('"$target"', '"aelix[tui]==$VERSION"')
     )
     assert want == (
-        'uv tool install --force --find-links "$DIST" --python "$PYTHON_REQUEST" '
-        '"aelix[tui]==$VERSION"'
+        'uv tool install --force --find-links "$DIST" --constraints candidate-constraints.txt '
+        '--python "$PYTHON_REQUEST" "aelix[tui]==$VERSION"'
     )
-    lines = [ln.strip() for ln in _step("Install the candidate")["run"].splitlines()]
+    step = _step("Install the candidate")
+    assert step["working-directory"] == "${{ runner.temp }}"
+    lines = [ln.strip() for ln in step["run"].splitlines()]
     assert want in lines
+    # #932: the constraints are install.sh's, made by its own awk program from the
+    # candidate's wheel names where install.sh reads the verified Release's, at the
+    # tag's version where install.sh takes the manifest's.
+    made = [ln for ln in installer.splitlines() if ln.endswith('"$tmp/.wheels" > "$tmp/constraints.txt"')]
+    assert len(made) == 1, made
+    assert made[0].startswith('awk -v v="$version" '), made
+    program = made[0][len('awk -v v="$version" ') : -len(' "$tmp/.wheels" > "$tmp/constraints.txt"')]
+    assert lines[lines.index(want) - 3 : lines.index(want)] == [
+        'for w in "$DIST"/aelix*.whl; do printf \'%s\\n\' "${w##*/}"; done | awk -v v="$VERSION" '
+        + program
+        + " > candidate-constraints.txt",
+        "cat candidate-constraints.txt",
+        'test -s candidate-constraints.txt || { echo "::error::no aelix wheel in $DIST at $VERSION to constrain"; '
+        "exit 1; }",
+    ]
     # An empty request is not a failure to uv: it ignores `--python ""` and takes the
     # newest interpreter (install.sh Step 0). The step refuses an empty build output.
     assert lines[0] == (

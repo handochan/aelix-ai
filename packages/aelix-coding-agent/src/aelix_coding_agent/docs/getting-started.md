@@ -82,6 +82,25 @@ AELIX_VERSION=vX.Y.Z AELIX_EXTRAS=tui \
   sh -c "$(curl -fsSL https://raw.githubusercontent.com/handochan/aelix-ai/main/install.sh)"
 ```
 
+`UV_VERSION` picks the uv the installer installs when none is on your `PATH`, with
+Astral's installer for that version (`https://astral.sh/uv/<version>/install.sh`); a
+uv already on `PATH` is used as it is. From uv 0.5.6 on, the installer hands uv the
+release's own wheels as constraints, which is what lets a uv before 0.12 install a
+pre-release of aelix (ADR-0324); with an older uv it says so, and `uv self update`
+gives a newer one.
+
+**In a script, check the download too.** When `curl` fails before it sends a byte,
+`sh` reads an empty script and exits 0, and so does `sh -c "$(curl …)"` (a failed
+download piped into macOS `sh`, bash and dash exits 0 in each). Download the
+installer first and run the file:
+
+```bash
+curl -fsSL -o install.sh https://raw.githubusercontent.com/handochan/aelix-ai/main/install.sh && sh install.sh
+```
+
+or use `set -o pipefail` where your shell has it (bash, zsh): the pipe then exits
+with `curl`'s status.
+
 **What CI measures.** The `install.sh e2e (ubuntu-latest)` and
 `install.sh e2e (macos-latest)` jobs in `.github/workflows/ci.yml` run the
 `curl … | sh` line at the top of this page on a runner with no uv — `sh` is
@@ -92,7 +111,9 @@ empty and with `AELIX_PYTHON=3.11`. Python 3.14 is put on the box before
 the third pass, so the last three run with it present (on macOS, Homebrew's
 3.14 is already on `PATH` for all five). A sixth pass pins
 `AELIX_VERSION=v0.1.0-beta.2` with 3.14 present, and must still land below 3.14
-(#278). After every pass a separate step
+(#278); on ubuntu a ninth goes back to it from `v0.1.0` with uv 0.11.19 first on
+`PATH`, which before #932 stopped with `pre-releases weren't enabled` (ADR-0324).
+After every pass a separate step
 (`.github/scripts/assert-install-sh.sh`) checks what the script promises: the
 `aelix` launcher is in uv's tool bin and is the `aelix` on `PATH`,
 `aelix --version` is the version the verified `SHA256SUMS` named, the
@@ -174,7 +195,10 @@ commit, a directory or file that is still there, a package at its version) and
 installs them with the new release, which also writes them into the receipt (a
 plain `uv tool upgrade aelix` over an install-line install still exits 1 and
 changes nothing, because that receipt names the installer's deleted
-`--find-links` directory, #464; re-run the line instead). It prints each one it
+`--find-links` directory: measured on this layout with uv 0.11.19 and 0.13.12, with
+and without `--reinstall`, #464; re-run the line instead. Do not make that
+directory again: with it there, uv 0.11.19's upgrade changed the running version's
+environment in place and removed an extension from it, ADR-0322). It prints each one it
 carries, with the extras uv's receipt asked for it with, then the new aelix's
 `aelix extension verify` verdict. One whose files, entry points or dependencies
 (`Requires-Dist`, `Provides-Extra`) come out different from before is taken out
@@ -357,7 +381,9 @@ through the same `| iex` path; the fetch from raw.githubusercontent.com and the
 job asserts is the launcher, `aelix --version` and the interpreter, and it
 says so in its own header (`.github/scripts/assert-install-ps1.ps1`); a third
 pass pins `v0.1.0-beta.2` with Python 3.14 on the runner and checks it still
-lands below 3.14 (#278). For 0.1.1, the `candidate-smoke` jobs in
+lands below 3.14 (#278), and a later one runs the line with uv off `PATH` and
+`UV_INSTALL_DIR` naming another directory, where install.ps1 has looked for the uv
+it installed since #462. For 0.1.1, the `candidate-smoke` jobs in
 [`release.yml`](https://github.com/handochan/aelix-ai/blob/main/.github/workflows/release.yml)
 install the candidate wheels on Windows, macOS and Linux and require an installed
 one-shot print turn against a local stub before publication.

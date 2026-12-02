@@ -342,7 +342,7 @@ routes rebuilt one tool environment in place.
 | --- | --- |
 | Re-run the install line | Works (B, E). beta.2's sessions continue with every message on the chain (B1, B2); its `auth.json` gives the key and its `trust.json` still applies the project settings (B1); `/resume`, `/stats` and `/cost` open on its sessions (B3). |
 | `uv tool upgrade aelix` over a PyPI install made with the old installer's interpreter range (`uv tool install --force --python '>=3.11,<3.14' 'aelix[tui]'`, U3) | Works (U4): every distribution reports 0.1.0, the tool environment keeps its interpreter (3.13.13 on macOS, 3.12.3 on Linux), the sessions continue. 0.1.0 was offered through `UV_FIND_LINKS` beside PyPI, not from PyPI. |
-| `uv tool upgrade aelix` over an install-line install | Exits 1 on both legs in runs 3 and 4 (U2): the receipt names install.sh's `--find-links` temporary directory, which install.sh deleted, and pins `==0.1.0b2` (U1). Nothing changes: the tool stays on 0.1.0b2 and `aelix -c` still works. Re-run the line instead (#464 item 2). |
+| `uv tool upgrade aelix` over an install-line install | Exits 1 on both legs in runs 3 and 4 (U2): the receipt names install.sh's `--find-links` temporary directory, which install.sh deleted, and pins `==0.1.0b2` (U1). Nothing changes: the tool stays on 0.1.0b2 and `aelix -c` still works. Re-run the line instead (#464 item 2). On the layout since #934, over a v0.1.1 install with an extension, it exits 1 the same way with uv 0.11.19 and 0.13.12 and changes nothing, `--all` passes over aelix (macOS, 2026-12-02; ADR-0322's note of that day on `uv tool upgrade`). |
 
 After the upgrade, background jobs are on: beta.2's `settings.json` has no
 `backgroundJobs`, and 0.1.0 offers `job`, `job_stop` and `run_in_background`
@@ -353,6 +353,16 @@ empty-key probe in A and B).
 **Downgrade, 0.1.0 → 0.1.0b2.** The route measured is the install line with
 `AELIX_VERSION=v0.1.0-beta.2` reaching `sh` (D, F2, U5; the getting-started
 guide's *Upgrading and uninstalling* has the form). Nothing was lost:
+
+> Since 0.1.0 is on PyPI, this route stops with uv before 0.12 on the line before
+> #932: `No solution found ... pre-releases weren't enabled`, exit 1, nothing
+> changed (uv 0.11.19 on macOS and in Linux docker, 2026-12-02). #383 ran it before
+> that publish. From #932 (ADR-0324) the line passes the verified wheels as
+> `--constraints`, and v0.1.1 → beta.2 → v0.1.1 exits 0 with uv 0.11.19 and 0.13.12,
+> an extension carried and bound each way (macOS, scratch HOME), and with uv 0.5.6
+> (#932's fix round, the same day). A uv before 0.5.6 has no `--constraints` for
+> `uv tool install`: the line installs as before #932 and says so, and this route
+> still stops there (uv 0.5.5).
 
 - the sessions beta.2 was given continue with no message off the chain: C1's
   delegated session (D1), the job session (D2b), J1 and J2 (D9), F1's session
@@ -408,7 +418,8 @@ and leaves the file as written (D4); what it makes of them was not checked.
   line's interpreter range, so on a machine with 3.14 it would put beta.2 on 3.14
   (#262; not run). `uv tool install aelix@latest` now resolves to 0.1.0.
 - `uv tool upgrade` over a 0.1.0 install-line install: its receipt has the same
-  shape (code reading of install.sh).
+  shape (code reading of install.sh). Over a v0.1.1 one on the layout since #934 it
+  was run on 2026-12-02 (the upgrade table above).
 - A real model: the stub answered every turn.
 - mcp.json's locking writer, the `/mcp` and `/agents` panels' own keys, and a
   delegation cancelled with Esc (ADR-0307) read by beta.2.
