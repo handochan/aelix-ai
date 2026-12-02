@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -132,6 +134,39 @@ async def test_a_newer_release_is_announced_once_with_a_command(
     assert "0.1.0b2 is available" in shown, shown[-800:]
     assert shown.count("is available") == 1
     assert "https://example.invalid/releases/tag/v0.1.0-beta.2" in shown
+
+
+@pytest.mark.parametrize(
+    ("method_name", "which", "command"),
+    [
+        ("UV_TOOL", None, "   uv tool upgrade aelix"),
+        ("PIPX", None, "   pipx upgrade aelix"),
+        ("INSTALL_SH" if sys.platform != "win32" else "INSTALL_PS1", "deferred", "   aelix --update"),
+    ],
+    ids=["uv-not-on-path", "pipx-not-on-path", "deferred"],
+)
+async def test_the_line_names_the_command_to_run(
+    _isolated: Path, monkeypatch: pytest.MonkeyPatch, method_name: str, which: str | None, command: str
+) -> None:
+    """#124 (ADR-0323; R14, X14): the command on the notice line, asserted. The
+    install's own command where "Update now" cannot run here (R7: ``uv`` or
+    ``pipx`` not on PATH), ``aelix --update`` where it can but "Not now" was
+    answered within a day. With either line removed this file stayed green in
+    the first implementation, and there a uv install without ``uv`` was asked, not told."""
+
+    import aelix_coding_agent.self_update as su
+    import aelix_coding_agent.update_check as uc
+
+    monkeypatch.setattr(uc, "detect_install_method", lambda **_: uc.InstallMethod[method_name])
+    empty = _isolated / "empty-path"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))  # no uv, no pipx
+    if which == "deferred":
+        su.defer_version("0.1.0b2", time.time())
+    commits = await _run(monkeypatch, fetch=lambda: _feed("0.1.0b2"))
+    shown = "\n".join(commits)
+    assert "0.1.0b2 is available" in shown, shown[-800:]
+    assert command in shown.splitlines(), shown[-800:]
 
 
 async def test_the_same_version_says_nothing(
@@ -289,6 +324,16 @@ async def test_the_install_line_reaches_the_terminal_whole_at_80_columns(
     monkeypatch.setattr(uc, "detect_install_method", lambda **_: method)
     command = uc.upgrade_command(method, "v0.1.0-beta.2")
     assert command is not None and len(command) > 80
+    # #124 (ADR-0323): where this install can update from inside aelix, the
+    # launch dialog asks instead of the line, unless "Not now" was answered
+    # within a day; and the line then names ``aelix --update`` rather than the
+    # install line. The install line is shown whole where it cannot run here.
+    from aelix_coding_agent.self_update import defer_version, plan_update
+
+    defer_version("0.1.0b2", time.time())
+    release = uc.Release(version="0.1.0b2", tag="v0.1.0-beta.2", prerelease=True, url="https://example.invalid/r")
+    if plan_update(method, release).refusal is None:
+        command = "aelix --update"
 
     buf = io.StringIO()
     console = Console(file=buf, width=80, force_terminal=False, color_system=None)

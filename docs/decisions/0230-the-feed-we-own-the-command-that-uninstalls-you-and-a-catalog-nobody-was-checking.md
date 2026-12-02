@@ -1,6 +1,6 @@
 # 0230. The feed we own, the command that uninstalls you, and a catalog nobody was checking
 
-Status: Accepted (2026-08-19) — amended 2026-10-27 (#386): the installer command hands the pin to the installer, and an `install.ps1` install gets a PowerShell line.
+Status: Accepted (2026-08-19) — amended 2026-10-27 (#386): the installer command hands the pin to the installer, and an `install.ps1` install gets a PowerShell line. Amended 2026-12-02 (#124, ADR-0323): the update check also acts — `aelix --update` and the TUI's launch dialog run the command it names, and the notice line names `aelix --update` where this install can run it.
 Date: 2026-08-19
 Relates: ADR-0203 (no new environment names), ADR-0218 (the guides that ship inside
 the wheel), ADR-0224 (text-pinned citations), ADR-0229 (the gate that was pointed at

@@ -18,12 +18,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from aelix_coding_agent.update_check import (
     CHECK_INTERVAL_S,
     InstallMethod,
+    Release,
     check_for_update,
     choose_release,
     detect_install_method,
@@ -154,6 +155,28 @@ def test_a_malformed_feed_says_nothing(broken: dict[str, Any]) -> None:
     assert choose_release("0.1.0b1", broken) is None
 
 
+def test_an_entry_whose_tag_names_another_release_is_skipped() -> None:
+    """#124 (ADR-0323, X1): the feed now decides what runs, and the installers
+    fetch by the tag; ``0.1.2`` tagged ``v0.1.0`` would install ``0.1.0``."""
+
+    downgrade = {"version": "0.1.2", "tag": "v0.1.0", "prerelease": False, "url": "https://example.invalid/d"}
+    assert choose_release("0.1.1", _feed(downgrade)) is None
+    moving = {"version": "0.1.2", "tag": "stable", "prerelease": False, "url": "https://example.invalid/s"}
+    assert choose_release("0.1.1", _feed(moving)) is None
+    assert choose_release("0.1.1", _feed(downgrade, _rel("0.1.2", False))) == Release(
+        version="0.1.2", tag="v0.1.2", prerelease=False, url="https://example.invalid/v0.1.2"
+    )
+
+
+def test_a_prerelease_is_one_by_its_version_not_by_the_flag() -> None:
+    """#124 (X1): ``0.2.0b1`` marked ``prerelease: false`` was offered to a stable install."""
+
+    mislabelled = {"version": "0.2.0b1", "tag": "v0.2.0b1", "prerelease": False, "url": "https://example.invalid/b"}
+    assert choose_release("0.1.0", _feed(mislabelled)) is None
+    chosen = choose_release("0.1.0b1", _feed(mislabelled))
+    assert chosen is not None and chosen.prerelease is True
+
+
 # === install-method detection ==============================================
 
 
@@ -205,10 +228,31 @@ def test_a_non_editable_local_directory_install_does_not_KeyError(
 @pytest.mark.parametrize(
     ("receipt", "expected"),
     [
-        ('[tool]\nrequirements = [{ name = "aelix", specifier = "==0.1.0b1" }]\n', InstallMethod.INSTALL_SH),
+        # #124 (ADR-0323, X9): an ``==`` pin alone is ``uv tool install aelix==X``;
+        # the install line's receipt has ``--find-links`` (or lives under the
+        # versions directory, the next test). It was INSTALL_SH until #124.
+        ('[tool]\nrequirements = [{ name = "aelix", specifier = "==0.1.0b1" }]\n', InstallMethod.UV_TOOL),
         ('[tool.options]\nfind-links = ["/tmp/x"]\n', InstallMethod.INSTALL_SH),
+        (
+            '[tool]\nrequirements = [{ name = "aelix", specifier = "==0.1.0b1" }]\n'
+            '[tool.options]\nfind-links = ["/tmp/x"]\n',
+            InstallMethod.INSTALL_SH,
+        ),
         ('[tool]\nrequirements = [{ name = "aelix" }]\n', InstallMethod.UV_TOOL),
         ('[tool]\nrequirements = [{ name = "aelix", directory = "/repo" }]\n', InstallMethod.CHECKOUT),
+        # #124 (X9): only a real ``directory`` source on aelix is a checkout, not
+        # the word in a path, nor an extension installed from a directory.
+        (
+            '[tool]\nrequirements = [{ name = "aelix" }]\n'
+            'entrypoints = [{ name = "aelix", install-path = "/home/u/directory/bin/aelix" }]\n',
+            InstallMethod.UV_TOOL,
+        ),
+        (
+            '[tool]\nrequirements = [{ name = "aelix" }, { name = "my-ext", directory = "/src/ext" }]\n',
+            InstallMethod.UV_TOOL,
+        ),
+        ('[tool]\nrequirements = [{ name = "aelix", directory = "" }]\n', InstallMethod.UV_TOOL),
+        ("this is not = toml [", InstallMethod.UNKNOWN),
     ],
 )
 def test_the_uv_receipt_separates_install_sh_from_a_plain_uv_tool_install(
@@ -231,6 +275,60 @@ def test_the_uv_receipt_separates_install_sh_from_a_plain_uv_tool_install(
     # POSIX spelled out: on Windows the installers' receipt means install.ps1
     # (#386, tests/test_update_command_386.py), and CI runs this file there too.
     assert detect_install_method(platform="linux") is expected
+
+
+def test_a_receipt_under_the_versions_directory_is_the_install_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#124 (X9): ADR-0322 builds each version with ``UV_TOOL_DIR`` inside
+    ``<versions>/<v>``; that receipt is the install line's, ``==`` pin alone or not."""
+
+    import aelix_coding_agent.update_check as uc
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    prefix = tmp_path / "data" / "aelix" / "versions" / "0.1.1" / "aelix"
+    prefix.mkdir(parents=True)
+    (prefix / "uv-receipt.toml").write_text(
+        '[tool]\nrequirements = [{ name = "aelix", specifier = "==0.1.1" }]\n', encoding="utf-8"
+    )
+    monkeypatch.setattr(uc, "_dist_files", lambda: (None, None))
+    monkeypatch.setattr(uc.sys, "prefix", str(prefix))
+    assert detect_install_method(platform="linux") is InstallMethod.INSTALL_SH
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "elsewhere"))
+    assert detect_install_method(platform="linux") is InstallMethod.UV_TOOL
+    # F16 U7: a sibling whose name starts like the versions directory is not under it.
+    versions = tmp_path / "data" / "aelix" / "versions"
+    assert not uc.is_inside(tmp_path / "data" / "aelix" / "versions-old" / "aelix", versions)
+
+
+@pytest.mark.parametrize("pipx", ["", "not json", "{}"], ids=["empty", "invalid", "no-keys"])
+def test_an_empty_pipx_file_does_not_outrank_a_uv_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pipx: str
+) -> None:
+    """#124 (X9): in the first implementation any ``pipx_metadata.json`` won; alone it still does."""
+
+    import aelix_coding_agent.update_check as uc
+
+    prefix = tmp_path / "prefix"
+    prefix.mkdir()
+    (prefix / "pipx_metadata.json").write_text(pipx, encoding="utf-8")
+    monkeypatch.setattr(uc, "_dist_files", lambda: (None, None))
+    monkeypatch.setattr(uc.sys, "prefix", str(prefix))
+    assert detect_install_method() is InstallMethod.PIPX
+    (prefix / "uv-receipt.toml").write_text('[tool]\nrequirements = [{ name = "aelix" }]\n', encoding="utf-8")
+    assert detect_install_method() is InstallMethod.UV_TOOL
+    (prefix / "pipx_metadata.json").write_text('{"main_package": {}, "pipx_metadata_version": "0.5"}', encoding="utf-8")
+    assert detect_install_method() is InstallMethod.PIPX
+
+
+def test_a_direct_url_that_is_not_an_object_does_not_raise(tmp_path: Path) -> None:
+    """#124 (X9): ``[]`` raised ``AttributeError`` outside ``_is_editable``'s guard."""
+
+    import aelix_coding_agent.update_check as uc
+
+    direct = tmp_path / "direct_url.json"
+    direct.write_text("[]", encoding="utf-8")
+    assert uc._is_editable(direct) is False
 
 
 def test_pipx_is_detected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -312,6 +410,21 @@ def test_writing_to_an_unwritable_place_does_not_raise(tmp_path: Path) -> None:
     blocked = tmp_path / "file-not-a-dir"
     blocked.write_text("x", encoding="utf-8")
     write_cache({"last_checked_at": 1.0}, blocked / "sub")  # must not raise
+
+
+def test_a_write_whose_rename_fails_leaves_no_temporary_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#124 (F16 U17): a write that fails after its temporary file exists removes it."""
+
+    import aelix_coding_agent.update_check as uc
+
+    def refuse(*_args: object) -> None:
+        raise OSError("refused")
+
+    monkeypatch.setattr(uc.os, "replace", refuse)
+    write_cache({"last_checked_at": 1.0}, tmp_path)  # must not raise
+    assert list(tmp_path.iterdir()) == []
 
 
 # === the whole check =======================================================
@@ -513,7 +626,7 @@ def test_the_redirect_handler_refuses_to_leave_https() -> None:
     handler = uc._HttpsOnlyRedirect()
     req = uc.urllib.request.Request("https://example.invalid/feed.json")
     with pytest.raises(ValueError, match="insecure redirect"):
-        handler.redirect_request(req, None, 302, "Found", {}, "http://evil.invalid/x")
+        handler.redirect_request(req, cast(Any, None), 302, "Found", cast(Any, {}), "http://evil.invalid/x")
 
 
 def test_the_redirect_handler_allows_https_to_https() -> None:
@@ -524,7 +637,7 @@ def test_the_redirect_handler_allows_https_to_https() -> None:
     handler = uc._HttpsOnlyRedirect()
     req = uc.urllib.request.Request("https://example.invalid/feed.json")
     result = handler.redirect_request(
-        req, None, 302, "Found", {}, "https://example.invalid/moved.json"
+        req, cast(Any, None), 302, "Found", cast(Any, {}), "https://example.invalid/moved.json"
     )
     assert result is not None
 

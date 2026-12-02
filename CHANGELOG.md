@@ -20,6 +20,44 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
 
 ## [Unreleased]
 
+### Added
+
+- **`aelix --update`, and a launch-time "update now?" in the TUI that offers to
+  restart on the same session (#124, ADR-0323).** `aelix --update` reads the release
+  feed at once and runs the update for the way aelix was installed: the install line
+  from a downloaded file with `AELIX_VERSION` set to the new release's tag, `uv tool
+  upgrade aelix`, `pipx upgrade aelix` or this interpreter's `pip install -U aelix`
+  (a source checkout and an unknown install run nothing; on Windows only an
+  `install.ps1` install updates from inside aelix). It runs a release only when the
+  feed's tag is `v` + its version, says it could not read a feed that names no such
+  release (exit 1, never "up to date"), and exits 0 only when `aelix --version` then
+  prints the new version; a failed installer's own status passes through, and a
+  Ctrl+C is one line and 130, with an installer already running waited for and none
+  started after it (`tests/test_self_update_124.py`,
+  `tests/test_self_update_ctrl_c_124.py`; live on macOS in a scratch `HOME`, from
+  `0.1.0` installed by the line to `0.1.1`, and Ctrl+C in a pty with a stub
+  installer). In the TUI, when the launch check finds a newer release and this
+  install's update can run here (`uv` or `pipx` on `PATH` for those installs), a
+  dialog asks "Update now / Not now / Skip this version" after startup, behind any
+  open dialog. In its first half second on screen Enter, a digit or a row's letter
+  does not answer it (the arrow keys move, Esc and Ctrl+C answer "Not now" at once).
+  "Not now" and "Update now" put it off for that version for a day, "Skip this
+  version" for good. "Update now" runs the install line in the background with a
+  status line and `<agent dir>/update.log`, then asks "Restart now / Later"; a
+  restart waits until no turn runs (an extension's too), keeps text in the editor by
+  not restarting, and starts the new aelix on the session it ended on with the
+  model, provider and thinking level it had then (when the launch typed
+  `--api-key`, only the `--model`, `--provider` and `--thinking` it typed) and the
+  launch's other options (POSIX exec; Windows starts it and waits). A SIGTERM or SIGHUP after "Restart now"
+  ends aelix without a restart. A `uv tool`, `pipx` or `pip` install asks once more,
+  "Update and restart / Not now", before it closes the session to update in the
+  terminal, and closes nothing when stdin or stdout is not a terminal
+  (`tests/tui/test_update_dialog_124.py`; pty captures at 120x40 with the method,
+  the feed and the installer stubbed, and a real `openai/gpt-4.1-mini` turn for the
+  restart). On Windows "Later" and exit 0 for an install from before #934 mean the
+  new version starts once every session of the old one has ended. Windows was not
+  run.
+
 ### Fixed
 
 - **A pre-release of aelix installs, and the line goes back to one, with a uv from

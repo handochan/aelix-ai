@@ -1063,6 +1063,10 @@ Misc:
                                   registered index resolve dependencies without
                                   package indexes.
                                   Provider/LLM calls are NOT affected.
+  --update                        Install the newest release now, the way this
+                                  aelix was installed, and exit (only --offline
+                                  goes with it; an open aelix keeps its version
+                                  until it restarts)
   --help, -h                      Show this help
   --version, -v                   Show version ({VERSION})
 

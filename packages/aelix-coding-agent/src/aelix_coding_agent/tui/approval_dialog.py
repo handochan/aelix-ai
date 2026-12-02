@@ -1132,6 +1132,141 @@ async def run_approval_dialog(
     return decision if isinstance(decision, ApprovalDecision) else ApprovalDecision.CANCEL
 
 
+def build_choice_view(
+    title: str, body: list[tuple[str, str]], width: int = _RENDER_WIDTH
+) -> list[str]:
+    """A choice dialog's body: *title* over the *body* rows ``(text, style)`` (PURE).
+
+    Every string goes through :func:`_shown` as the approval body's do, so a
+    steering character in a version or a path is named, never sent.
+    """
+
+    from rich.console import Group  # noqa: PLC0415
+
+    rows = [_shown(text) for text, _style in body]
+    shown_title = _shown(title, one_row=True)
+    group = Group(*(_named_text(row, style) for row, (_t, style) in zip(rows, body, strict=True)))
+    return _panel_to_ansi(_named_text(shown_title), group, width, [title, *(t for t, _s in body)])
+
+
+def build_choice_options(selected: int, rows: tuple[tuple[str, str, str], ...], cancel_label: str) -> list[str]:
+    """The option rows with a ``→`` on *selected*, and the hint line (PURE)."""
+
+    view = [
+        f"{'→ ' if i == selected else '  '}{i + 1}. [{key}] {_ansi_named(_shown(label, one_row=True))}"
+        for i, (_value, key, label) in enumerate(rows)
+    ]
+    keys = "·".join(key for _v, key, _l in rows)
+    view.append(f"  ↑/↓ to move · 1-{len(rows)} / {keys} · Enter to confirm · Esc: {cancel_label}")
+    return view
+
+
+async def run_choice_dialog(
+    *,
+    title: str,
+    body: list[tuple[str, str]],
+    rows: tuple[tuple[str, str, str], ...],
+    cancel: str,
+    show_modal: Callable[..., Awaitable[Any]],
+    chrome: Any,
+    width: int | Callable[[], int] = _RENDER_WIDTH,
+    hold_seconds: float = CHILD_APPROVE_HOLD_SECONDS,
+) -> str:
+    """Ask one question that this process asks on its own, not a tool call (#124, ADR-0323).
+
+    *rows* are ``(value, key, label)``; the first is highlighted. Returns the
+    value chosen, *cancel* for Esc and Ctrl+C, and ``""`` when the TUI's exit
+    closed the dialog unanswered.
+
+    The approval dialog's machinery, not a second one: the same modal slot
+    (``show_modal``), the same :class:`_BodyViewport` (no answer while part of
+    the body has not been drawn) and the same hold as a delegated child's
+    dialog (#612, P-L4 and F2): no answer but Esc and Ctrl+C is taken until the
+    dialog has been on screen for *hold_seconds* since its first paint, and
+    again since it was last back on top after a modal over it closed. A dialog
+    that opens by itself, while the user types, must not take a key already on
+    its way: Enter, a digit or a row's letter typed in that half second is
+    dropped, not queued, the *cancel* row's own keys too. The arrow keys and
+    PgUp/PgDn move at once (#124 fix round 1 says so; Codex measured Down at
+    0.1 s then Enter at 0.6 s choosing the second row). Esc and Ctrl+C answer
+    *cancel*, the answer that changes nothing, at once.
+    """
+
+    from prompt_toolkit.formatted_text import ANSI  # noqa: PLC0415
+    from prompt_toolkit.key_binding import KeyBindings  # noqa: PLC0415
+    from prompt_toolkit.layout import HSplit, Window  # noqa: PLC0415
+    from prompt_toolkit.layout.controls import FormattedTextControl  # noqa: PLC0415
+    from prompt_toolkit.layout.dimension import Dimension  # noqa: PLC0415
+
+    width_of = width if callable(width) else (lambda: width)
+    cache: dict[str, Any] = {"width": None, "lines": []}
+
+    def body_lines() -> list[_Row]:
+        current = width_of()
+        if current != cache["width"]:
+            cache["lines"] = _display_rows(build_choice_view(title, body, current), current)
+            cache["width"] = current
+        return cast("list[_Row]", cache["lines"])
+
+    body_lines()
+    generation = getattr(chrome, "modal_generation", None)
+    viewport = _BodyViewport(
+        body_lines,
+        lambda: cache["width"],
+        held="Enter",
+        exposure=generation if callable(generation) else (lambda: None),
+    )
+    state = {"idx": 0}
+    cancel_label = next((label for value, _k, label in rows if value == cancel), cancel)
+
+    def held() -> bool:
+        since = viewport.on_screen_since()
+        return not viewport.all_shown() or since is None or _clock() - since < hold_seconds
+
+    def build(result: asyncio.Future[Any]) -> HSplit:
+        kb = KeyBindings()
+
+        def resolve(value: str, *, at_once: bool = False) -> None:
+            if not at_once and held():
+                chrome.invalidate()
+                return
+            if not result.done():
+                result.set_result(value)
+
+        def move(step: int) -> None:
+            state["idx"] = (state["idx"] + step) % len(rows)
+            chrome.invalidate()
+
+        kb.add("up")(lambda _e: move(-1))
+        kb.add("down")(lambda _e: move(1))
+        kb.add("pageup")(lambda _e: viewport.page(-1, chrome))
+        kb.add("pagedown")(lambda _e: viewport.page(1, chrome))
+        kb.add("enter")(lambda _e: resolve(rows[state["idx"]][0]))
+        kb.add("c-j")(lambda _e: resolve(rows[state["idx"]][0]))
+        for i, (value, key, _label) in enumerate(rows):
+            for name in (str(i + 1), key, key.upper()):
+                kb.add(name)(lambda _e, v=value: resolve(v))
+        kb.add("escape")(lambda _e: resolve(cancel, at_once=True))
+        kb.add("c-c")(lambda _e: resolve(cancel, at_once=True))
+        options = Window(
+            FormattedTextControl(
+                lambda: ANSI("\n".join(build_choice_options(state["idx"], rows, cancel_label))),
+                focusable=True,
+                key_bindings=kb,
+            ),
+            height=Dimension.exact(len(rows) + 1),
+            dont_extend_height=True,
+        )
+        footer = Window(viewport.footer_control(), height=Dimension.exact(1))
+        # #124 (F8): never taller than its lines. A window that may extend took
+        # the rows the inline layout had to spare as blank rows under the panel.
+        body_window = Window(viewport.body_control(), wrap_lines=False, dont_extend_height=True)
+        return HSplit([body_window, footer, options])
+
+    answer = await show_modal(chrome, build)
+    return answer if isinstance(answer, str) else ""
+
+
 __all__ = [
     "CHILD_APPROVE_HOLD_SECONDS",
     "ApprovalDecision",
@@ -1139,6 +1274,9 @@ __all__ = [
     "argument_rows",
     "argument_summary",
     "build_approval_view",
+    "build_choice_options",
+    "build_choice_view",
     "build_options_view",
     "run_approval_dialog",
+    "run_choice_dialog",
 ]
