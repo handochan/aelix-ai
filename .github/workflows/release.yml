@@ -471,6 +471,16 @@ jobs:
       # that same download - on the box above too - and `installed` checks the
       # environment is based on it. ci.yml's source-tree legs keep covering
       # 3.11-3.14 on ubuntu and windows.
+      #
+      # --constraints: install.sh's constraints.txt (#932), made by its own awk
+      # line from this run's wheel names where install.sh lists the verified
+      # Release's, outside $DIST (the installed check reads that directory): in
+      # the step's working directory, where uv runs, so its name there reaches
+      # the same file as its full path, which install.sh gives a uv from 0.13.0
+      # on (#932's fix round: install.sh runs uv from its download directory with
+      # the name only for a uv before 0.13.0, which splits a --constraints value
+      # at spaces, and a download directory with a space). No version gate: the
+      # smoke bootstraps the newest uv.
       - name: Install the candidate as the installers do (local wheels + PyPI for the rest)
         working-directory: ${{ runner.temp }}
         env:
@@ -479,7 +489,10 @@ jobs:
         run: |
           : "${VERSION:?build.outputs.version is empty}" "${PYTHON_REQUEST:?build.outputs.python_request is empty}"
           printf 'uv: %s (%s)\n' "$(command -v uv)" "$(uv --version)"
-          uv tool install --force --find-links "$DIST" --python "$PYTHON_REQUEST" "aelix[tui]==$VERSION"
+          for w in "$DIST"/aelix*.whl; do printf '%s\n' "${w##*/}"; done | awk -v v="$VERSION" '{ split($0, f, "-") } f[2] == v && (f[1] == "aelix" || f[1] == "aelix_agent_core" || f[1] == "aelix_ai" || f[1] == "aelix_coding_agent") { n = f[1]; gsub(/_/, "-", n); print n "==" v }' > candidate-constraints.txt
+          cat candidate-constraints.txt
+          test -s candidate-constraints.txt || { echo "::error::no aelix wheel in $DIST at $VERSION to constrain"; exit 1; }
+          uv tool install --force --find-links "$DIST" --constraints candidate-constraints.txt --python "$PYTHON_REQUEST" "aelix[tui]==$VERSION"
           case "$RUNNER_OS" in
             Windows) echo "CANDIDATE_PYTHON=$UV_TOOL_DIR/aelix/Scripts/python.exe" >> "$GITHUB_ENV" ;;
             *) echo "CANDIDATE_PYTHON=$UV_TOOL_DIR/aelix/bin/python" >> "$GITHUB_ENV" ;;

@@ -159,20 +159,37 @@ def test_same_env_vars(sh: str, ps1: str, name: str) -> None:
     assert name in ps1
 
 
-def test_no_extra_env_vars_in_ps1(ps1: str) -> None:
+def test_no_extra_env_vars_in_ps1(sh: str, ps1: str) -> None:
     """A knob only Windows honours is drift; add it to both or neither."""
 
-    # Not knobs: Windows' own profile paths (USERPROFILE for uv's bin,
-    # LOCALAPPDATA for the versions of #934, ADR-0322, the analogue of
-    # install.sh's XDG_DATA_HOME/HOME), and what the script SETS for one uv
-    # call and restores (UV_INSTALL_VERSION for the bootstrap; UV_TOOL_DIR and
-    # UV_TOOL_BIN_DIR for the build into a new version directory, install.sh's
-    # `UV_TOOL_DIR=... uv tool install`), and VIRTUAL_ENV, which both installers'
-    # Step 6 read only to say 'deactivate' when the aelix that comes first on PATH
-    # is the active virtual environment's (#937).
+    # Not knobs: Windows' own profile path (LOCALAPPDATA for the versions of
+    # #934, ADR-0322, the analogue of install.sh's XDG_DATA_HOME/HOME), the
+    # variables the Astral installer chooses uv's directory from, which Step 2
+    # of both installers reads in its order to find the uv it just installed
+    # (#279, #462; CARGO_HOME for its cargo-home rule, #462's fix round), what
+    # the script SETS for one uv call and restores
+    # (UV_TOOL_DIR and UV_TOOL_BIN_DIR for
+    # the build into a new version directory, install.sh's `UV_TOOL_DIR=... uv
+    # tool install`), and VIRTUAL_ENV, which both installers' Step 6 read only to
+    # say 'deactivate' when the aelix that comes first on PATH is the active
+    # virtual environment's (#937). UV_CONSTRAINT is uv's own, which both installers
+    # read to pass each entry on as one more --constraints (#932's fix round), and so
+    # is UV_PYTHON_INSTALL_DIR, which both make a full path, for the one install, where
+    # uv runs from the download directory (#932's fix round, verify round 2's N2).
+    astral = {
+        "UV_INSTALL_DIR", "CARGO_DIST_FORCE_INSTALL_DIR", "UV_UNMANAGED_INSTALL", "XDG_BIN_HOME", "XDG_DATA_HOME",
+        "CARGO_HOME",
+    }
+    for name in astral:
+        assert any(f"${{{name}{op}" in sh for op in ("-}", ":+", ":-")), f"install.sh's Step 2 does not read {name}"
     found = {
         m for m in re.findall(r"\$env:([A-Z][A-Z0-9_]+)", ps1)
-    } - {"PATH", "USERPROFILE", "LOCALAPPDATA", "UV_INSTALL_VERSION", "UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "VIRTUAL_ENV"}
+    } - {
+        "PATH", "LOCALAPPDATA", "UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "VIRTUAL_ENV", "UV_CONSTRAINT",
+        "UV_PYTHON_INSTALL_DIR",
+    } - astral
+    assert '"${UV_CONSTRAINT-}"' in sh, "install.sh does not pass UV_CONSTRAINT on"
+    assert 'case "${UV_PYTHON_INSTALL_DIR-}" in' in sh, "install.sh does not make UV_PYTHON_INSTALL_DIR full"
     assert found == set(_ENV_VARS), found
 
 
@@ -183,12 +200,20 @@ def test_the_tool_dir_overrides_are_set_and_restored_never_read(ps1: str) -> Non
     into aelix's version directory (``irm | iex`` runs in the user's session)."""
 
     code = "\n".join(_code_lines(_lf(ps1)))
+    # Since #932's fix round -Legacy sets them too, to what `uv tool dir` and `uv tool
+    # dir --bin` named (as full paths), where uv runs from the download directory, and
+    # UV_PYTHON_INSTALL_DIR is saved and restored with them (made full there).
+    legacy = {"UV_TOOL_DIR": "$env:UV_TOOL_DIR = $toolDir", "UV_TOOL_BIN_DIR": "$env:UV_TOOL_BIN_DIR = $binDir"}
     for var in ("UV_TOOL_DIR", "UV_TOOL_BIN_DIR"):
         uses = re.findall(rf"^.*\$env:{var}\b.*$", code, re.MULTILINE)
         sets = [u.strip() for u in uses if re.match(rf"\s*\$env:{var} = ", u)]
         reads = [u.strip() for u in uses if not re.match(rf"\s*\$env:{var} = ", u)]
-        assert len(sets) == 2, (var, sets)  # the build's value, and the restore
-        assert reads == ["$saved = @($env:UV_TOOL_DIR, $env:UV_TOOL_BIN_DIR, $env:PATH)"], (var, reads)
+        assert len(sets) == 3 and legacy[var] in sets, (var, sets)  # the build's, -Legacy's, the restore
+        assert reads == [
+            "$saved = @($env:UV_TOOL_DIR, $env:UV_TOOL_BIN_DIR, $env:PATH, $env:UV_PYTHON_INSTALL_DIR)"
+        ], (var, reads)
+    restores = [ln.strip() for ln in code.splitlines() if ln.strip().startswith("$env:UV_PYTHON_INSTALL_DIR = ")]
+    assert restores == ["$env:UV_PYTHON_INSTALL_DIR = $saved[3]"], restores
     m = re.search(r"    function Install-Aelix \{\n.*?\n    \}\n", _lf(ps1), re.DOTALL)
     assert m and "} finally {" in m.group(0), "Install-Aelix restores the variables in a finally"
 

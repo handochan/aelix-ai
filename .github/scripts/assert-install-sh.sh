@@ -292,7 +292,7 @@ fi
 
 # -- (4) The temp dir was cleaned ---------------------------------------------
 # install.sh makes its download dir with a bare `mktemp -d` and removes it in
-# `trap cleanup EXIT INT TERM`. Ask mktemp itself where that lands -- the same
+# its EXIT, INT and TERM traps. Ask mktemp itself where that lands -- the same
 # call as the script, so TMPDIR resolution cannot diverge (macOS's mktemp does
 # not even read TMPDIR for a bare -d). The name is generic, so a leftover is
 # recognised by what install.sh puts in it.

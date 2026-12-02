@@ -59,7 +59,10 @@
 #                  Set it to override, e.g. AELIX_PYTHON=3.12. An EMPTY
 #                  value means the default, not "no constraint"; widen it
 #                  explicitly with AELIX_PYTHON='>=3.11'.
-#   UV_VERSION     Optional pin for the uv bootstrap (Astral installer).
+#   UV_VERSION     The uv version Step 2 installs when no uv is on PATH, with
+#                  Astral's installer for that version
+#                  (https://astral.sh/uv/<UV_VERSION>/install.ps1). Default: the
+#                  newest. A uv already on PATH is used as it is.
 #   GITHUB_TOKEN   Optional; sent as a Bearer token on GitHub API calls to
 #                  avoid the 60/hr unauthenticated rate limit.
 #
@@ -208,23 +211,90 @@ try {
             # real Windows execution: job 100989402205, pwsh 7.6.5. IRM
             # decodes the same headerless body to a String, measured
             # on pwsh 7.6.5, and `irm | iex` is the form Astral documents.
-            $uvScript = Invoke-RestMethod -Uri 'https://astral.sh/uv/install.ps1' -UseBasicParsing
+            #
+            # UV_VERSION picks Astral's installer for that version, as install.sh
+            # does: each installer installs its own version only ($app_version in
+            # it). Until #464's fix round this set UV_INSTALL_VERSION, which no
+            # Astral installer reads (0.13.12's has no such name).
+            # https://astral.sh/uv/<version>/install.ps1 redirects to that
+            # release's uv-installer.ps1 (measured for 0.4.30, 0.5.6 and 0.11.19).
+            $uvUrl = 'https://astral.sh/uv/install.ps1'
+            if ($UvVersion) { $uvUrl = "https://astral.sh/uv/$UvVersion/install.ps1" }
+            $uvScript = Invoke-RestMethod -Uri $uvUrl -UseBasicParsing
         } catch {
-            Stop-WithError "failed to download the uv installer: $($_.Exception.Message)"
+            Stop-WithError "failed to download the uv installer from ${uvUrl}: $($_.Exception.Message)"
         }
-        # Mirrors install.sh, which pins via UV_INSTALL_VERSION. UNVERIFIED on
-        # Windows: the Astral PowerShell installer's pin variable has not been
-        # confirmed on a real host, so an unset UV_VERSION (the default) is the
-        # only path exercised by design.
-        if ($UvVersion) { $env:UV_INSTALL_VERSION = $UvVersion }
+        # With $HOME empty and none of the directories below named, Astral's
+        # installer 0.13.12 has nowhere to put uv: it throws 'could not find a
+        # valid path to install to' (lines 486-488) and its own catch runs `exit 1`
+        # (lines 671-676), which ends this script too, as `exit` inside
+        # Invoke-Expression does (measured under pwsh 7.6.5 with a stand-in that
+        # exits): no message after it is printed. So it is said first (#464 item
+        # 1, Codex review Y7), and again when the installer throws instead.
+        $uvHomeNote = ''
+        if (-not $HOME) {
+            $uvHomeNote = "`$HOME is empty: the uv installer puts uv in `$HOME\.local\bin unless UV_INSTALL_DIR, CARGO_DIST_FORCE_INSTALL_DIR, UV_UNMANAGED_INSTALL, XDG_BIN_HOME or XDG_DATA_HOME names another directory."
+            if (-not ($env:UV_INSTALL_DIR -or $env:CARGO_DIST_FORCE_INSTALL_DIR -or $env:UV_UNMANAGED_INSTALL -or $env:XDG_BIN_HOME -or $env:XDG_DATA_HOME)) {
+                Write-Log "$uvHomeNote None is set, so it may stop with no place to put uv."
+            }
+        }
         try {
             Invoke-Expression $uvScript
         } catch {
-            Stop-WithError "uv install failed: $($_.Exception.Message)"
+            Stop-WithError "uv install failed: $($_.Exception.Message)$(if ($uvHomeNote) { ' ' + $uvHomeNote })"
         }
-        # Make uv visible to THIS process (the installer targets ~\.local\bin).
-        $uvBin = Join-Path $env:USERPROFILE '.local\bin'
-        $env:PATH = "$uvBin;$env:PATH"
+        # Make uv visible to THIS process. Look where the Astral installer put it,
+        # in ITS order (uv's install.ps1 0.13.12, Install-Binary, lines 396-488):
+        # UV_INSTALL_DIR, then CARGO_DIST_FORCE_INSTALL_DIR, then
+        # UV_UNMANAGED_INSTALL (each a flat directory, or <dir>\bin when it is a
+        # cargo home), then XDG_BIN_HOME, then XDG_DATA_HOME\..\bin, then
+        # $HOME\.local\bin. That script ran just above through Invoke-Expression,
+        # in this session, so its $HOME is this one's. The first directory holding
+        # uv wins, as in install.sh (#279). Until #462 this looked only in
+        # .local\bin under USERPROFILE, so a uv installed anywhere else stopped
+        # the line right after installing uv.
+        #
+        # Which of <dir> and <dir>\bin comes first is Astral's rule for a cargo
+        # home (its lines 411-425): a directory named above that is $env:CARGO_HOME,
+        # else $HOME\.cargo (Join-Path, compared with -eq after its \\ -> \), gets
+        # the cargo-home layout, uv in <dir>\bin, and any other the flat one. Until
+        # #462's fix round <dir> came first for every one, so a stale <dir>\uv.exe
+        # beat the uv just put in a cargo home's bin (Codex review Y5). The other
+        # place stays in the list, as in install.sh: Astral's installers before
+        # 0.5.0, which UV_VERSION can ask for, put UV_INSTALL_DIR's uv in <dir>\bin
+        # and, with nothing named, in the cargo home's bin, the last place here.
+        $uvExe = if ([IO.Path]::DirectorySeparatorChar -eq '\') { 'uv.exe' } else { 'uv' }
+        $uvCargo = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $(if ($HOME) { $HOME } else { '.' }) '.cargo' }
+        $uvDirs = @($env:UV_INSTALL_DIR, $env:CARGO_DIST_FORCE_INSTALL_DIR, $env:UV_UNMANAGED_INSTALL, $env:XDG_BIN_HOME)
+        if ($env:XDG_DATA_HOME) { $uvDirs += [IO.Path]::Combine($env:XDG_DATA_HOME, '..', 'bin') }
+        if ($HOME) { $uvDirs += [IO.Path]::Combine($HOME, '.local', 'bin') }
+        if ($env:CARGO_HOME) { $uvDirs += $env:CARGO_HOME } elseif ($HOME) { $uvDirs += Join-Path $HOME '.cargo' }
+        $uvBin = ''
+        $uvTried = ''
+        foreach ($dir in $uvDirs) {
+            if (-not $dir) { continue }
+            $pair = @($dir, [IO.Path]::Combine($dir, 'bin'))
+            if ($dir.Replace('\\', '\') -eq $uvCargo) { $pair = @($pair[1], $pair[0]) }
+            foreach ($candidate in $pair) {
+                $uvTried += " '$candidate'"
+                if (Test-Path -LiteralPath ([IO.Path]::Combine($candidate, $uvExe)) -PathType Leaf) { $uvBin = $candidate; break }
+            }
+            if ($uvBin) { break }
+        }
+        # Without $HOME there is no ~\.local\bin to look in, and with none of the
+        # variables above set either, the list is empty (#464): the message says why.
+        # (Astral's installer 0.13.12 stops first in that case, by code reading: it
+        # throws 'could not find a valid path to install to', lines 486-488, and its
+        # catch exits 1, lines 671-676; that script does not run on macOS to measure.)
+        if (-not $uvBin) {
+            if ($HOME) {
+                Stop-WithError "uv still not found after install (looked in:$uvTried); add the directory the uv installer named above to PATH and re-run."
+            } elseif ($uvTried) {
+                Stop-WithError "uv still not found after install (looked in:$uvTried; not in `$HOME\.local\bin, because `$HOME is empty); add the directory the uv installer named above to PATH and re-run."
+            }
+            Stop-WithError "uv still not found after install: `$HOME is empty, and none of UV_INSTALL_DIR, CARGO_DIST_FORCE_INSTALL_DIR, UV_UNMANAGED_INSTALL, XDG_BIN_HOME and XDG_DATA_HOME is set, which name where the uv installer puts uv, so there was no directory to look in; add the directory the uv installer named above to PATH and re-run."
+        }
+        $env:PATH = $uvBin + [IO.Path]::PathSeparator + $env:PATH
         if (-not (Test-Have 'uv')) {
             Stop-WithError "uv still not found after install; add '$uvBin' to PATH and re-run."
         }
@@ -782,21 +852,54 @@ try {
         # Into the new version directory, with its own launcher directory on PATH
         # for this call only (uv warns when its bin directory is not on PATH).
         # -Legacy: uv's default directories, for the launcher a first install needs.
+        #
+        # uv runs from the location the line runs in, as before #932, and takes the
+        # constraints file by its full path, except where uv cannot read that path,
+        # as in install.sh (#932's fix round): uv before 0.13.0 splits a
+        # --constraints value at spaces (measured on 0.11.19 and 0.12.23; 0.13.0 and
+        # 0.13.12 read it whole), and the temp directory is under a profile such as
+        # C:\Users\Jane Doe. For that uv and such a $tmp ($uvCd, below) uv runs from
+        # $tmp and takes the file by its name there (Codex review Y1), and the
+        # relative paths uv would read against the line's location are made full
+        # first, for this call only: $AelixPython when it names an interpreter by its
+        # path (assigned here, it is this function's own copy, as install.sh's is its
+        # subshell's), UV_PYTHON_INSTALL_DIR (verify N2: the interpreter went into $tmp,
+        # which the cleanup removed after a "done"), and for -Legacy uv's tool
+        # directories, set to what `uv tool dir` and `uv tool dir --bin` named from
+        # the line's location (`uv tool dir --bin` prints a relative UV_TOOL_BIN_DIR as
+        # it is; uv 0.11.19 and 0.13.12); the caller's UV_CONSTRAINT entries below.
+        # `uv tool` reads no project configuration from its working directory or
+        # above it (install.sh, Step 5a). A native program starts in the current
+        # location (measured under pwsh 7.6.5: /bin/pwd after Push-Location printed
+        # the pushed directory).
         param([string[]]$Extra = @(), [switch]$Legacy)
-        $saved = @($env:UV_TOOL_DIR, $env:UV_TOOL_BIN_DIR, $env:PATH)
+        $saved = @($env:UV_TOOL_DIR, $env:UV_TOOL_BIN_DIR, $env:PATH, $env:UV_PYTHON_INSTALL_DIR)
         try {
             if (-not $Legacy) {
                 $env:UV_TOOL_DIR = $newRoot
                 $env:UV_TOOL_BIN_DIR = Join-Path $newRoot 'bin'
                 $env:PATH = (Join-Path $newRoot 'bin') + [IO.Path]::PathSeparator + $saved[2]
+            } elseif ($uvCd) {
+                $env:UV_TOOL_DIR = $toolDir
+                $env:UV_TOOL_BIN_DIR = $binDir
             }
-            Invoke-Native {
-                & uv tool install --force --find-links $tmp --python $AelixPython $target @Extra
+            if ($uvCd) {
+                if ($AelixPython -match '[\\/]' -and -not [IO.Path]::IsPathRooted($AelixPython)) { $AelixPython = Join-Path $here $AelixPython }
+                if ($env:UV_PYTHON_INSTALL_DIR -and -not [IO.Path]::IsPathRooted($env:UV_PYTHON_INSTALL_DIR)) { $env:UV_PYTHON_INSTALL_DIR = Join-Path $here $env:UV_PYTHON_INSTALL_DIR }
+                Push-Location -LiteralPath $tmp
+            }
+            try {
+                Invoke-Native {
+                    & uv tool install --force --find-links $tmp @uvConstraints --python $AelixPython $target @Extra
+                }
+            } finally {
+                if ($uvCd) { Pop-Location }
             }
         } finally {
             $env:UV_TOOL_DIR = $saved[0]
             $env:UV_TOOL_BIN_DIR = $saved[1]
             $env:PATH = $saved[2]
+            $env:UV_PYTHON_INSTALL_DIR = $saved[3]
         }
     }
     # Every native program here is read by its $LASTEXITCODE. With pwsh 7.3+'s
@@ -822,11 +925,51 @@ try {
         param([string]$Path, [string[]]$Lines = @())
         [System.IO.File]::WriteAllText($Path, ((@($Lines) | ForEach-Object { "$_`n" }) -join ''))
     }
+    # The release's own distributions at its version, for every install's
+    # --constraints, as install.sh (#932): uv before 0.12 takes a pre-release only
+    # for a requirement that names one, so a pre-release of aelix (whose metadata
+    # pins its siblings) did not resolve once PyPI had a final release of each name.
+    # The four names only, each when Step 4 verified a wheel of it at the release's
+    # version (Codex review Y4): <name>==<version>, the name's underscores back to
+    # hyphens; any other wheel adds no line.
+    $constraintsFile = Join-Path $tmp 'constraints.txt'
+    $constraintNames = @('aelix', 'aelix_agent_core', 'aelix_ai', 'aelix_coding_agent')
+    Write-Lines $constraintsFile @($wheels | ForEach-Object { $f = $_ -split '-'; if ($f.Count -ge 2 -and $f[1] -ceq $version -and $constraintNames -ccontains $f[0]) { ($f[0] -replace '_', '-') + '==' + $version } })
+    # uv's version, read once, as install.sh: `uv tool install` takes --constraints
+    # from uv 0.5.6 on (verify F1, Codex review Y3). With an older uv, or one whose
+    # version cannot be read, the line installs as it did before #932 and says so.
+    # The file by its full path; by its name from $tmp only where a uv before 0.13.0
+    # would split that path at a space ($uvCd, Install-Aelix above).
+    # uv reads UV_CONSTRAINT only when no --constraints is given, so each of the
+    # caller's entries goes on as one more, split at spaces as uv splits it, as
+    # given, so uv reads a relative one against the line's location as it reads
+    # UV_CONSTRAINT; where uv runs from $tmp a relative one is made a full path
+    # against that location first (Codex review Y2).
+    $uvVersionOut = ''
+    try { $uvVersionOut = (Invoke-Native { & uv --version 2>$null } | Out-String) } catch { $uvVersionOut = '' }
+    $uvVersion = [regex]::Match($uvVersionOut, '^\s*uv\s+([0-9]+)\.([0-9]+)\.([0-9]+)')
+    $uvConstraints = @()
+    $uvCd = $false
+    $here = (Get-Location).ProviderPath
+    if ($uvVersion.Success -and ([long]$uvVersion.Groups[1].Value -gt 0 -or [long]$uvVersion.Groups[2].Value -gt 5 -or ([long]$uvVersion.Groups[2].Value -eq 5 -and [long]$uvVersion.Groups[3].Value -ge 6))) {
+        $uvCd = $constraintsFile.Contains(' ') -and [long]$uvVersion.Groups[1].Value -eq 0 -and [long]$uvVersion.Groups[2].Value -lt 13
+        $uvConstraints = @('--constraints', $(if ($uvCd) { 'constraints.txt' } else { $constraintsFile }))
+        foreach ($entry in @(([string]$env:UV_CONSTRAINT) -split ' ')) {
+            if (-not $entry) { continue }
+            if ($uvCd -and -not ([IO.Path]::IsPathRooted($entry) -or $entry -match '^[A-Za-z][A-Za-z0-9+.-]*://')) { $entry = Join-Path $here $entry }
+            $uvConstraints += @('--constraints', $entry)
+        }
+    } elseif ($uvVersion.Success) {
+        Write-Log "uv $($uvVersion.Groups[1].Value).$($uvVersion.Groups[2].Value).$($uvVersion.Groups[3].Value) has no --constraints for 'uv tool install' (uv 0.5.6 and later have it), so this installs as the line did before #932, and a pre-release of aelix may not resolve with it: 'uv self update', or the package manager that installed uv, gives a newer uv."
+    } else {
+        Write-Log "'uv --version' did not give a version, so this installs without --constraints, as the line did before #932, and a pre-release of aelix may not resolve: a uv from 0.5.6 on takes them ('uv self update')."
+    }
     # uv could not build the new version. The interpreter hint only when no
     # interpreter inside the request is installed here (#934): it used to follow
     # every failure, os error 5 included, and point away from the cause.
     function Stop-InstallFailed {
         $ErrorActionPreference = 'Continue'
+        [Console]::Error.WriteLine()  # on a line of its own: uv's last hint may not end its line
         $why = "uv tool install failed for '$target' (interpreter request: '$AelixPython'); uv's message is above."
         Invoke-Native { & uv python find $AelixPython 2>$null } | Out-Null
         if ($LASTEXITCODE -ne 0) {
@@ -1480,6 +1623,10 @@ if __name__ == "__main__":
     if ($LASTEXITCODE -ne 0 -or -not $toolDir) { Stop-WithError "'uv tool dir' failed, so this installer cannot tell where aelix is installed." }
     $binDir = (Invoke-Native { & uv tool dir --bin } | Out-String).Trim()
     if ($LASTEXITCODE -ne 0 -or -not $binDir) { Stop-WithError "'uv tool dir --bin' failed, so this installer cannot tell where the aelix launcher goes." }
+    # A full path: `uv tool dir --bin` prints a relative UV_TOOL_BIN_DIR as it is
+    # (measured on uv 0.11.19 and 0.13.12; `uv tool dir` prints a full path), and
+    # Install-Aelix -Legacy hands it to uv where uv runs from $tmp (#932's fix round).
+    $binDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($binDir)
     $toolLink = Join-Path $toolDir 'aelix'
     $parkRoot = Split-Path -Parent $toolDir
     $launcher = Join-Path $binDir 'aelix.exe'

@@ -616,6 +616,49 @@ jobs:
           if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'aelix\versions\.lock')) { Write-Host "::error::the failed install left its lock"; exit 1 }
           Write-Host "a failed install (exit $code) left aelix $after and one version directory"
 
+      # #462: install.ps1 Step 2 looks for the uv it just installed where the Astral
+      # installer put it, in that installer's order (UV_INSTALL_DIR first), as
+      # install.sh does (#279). Until #462 it looked only in .local\bin under
+      # USERPROFILE, so this pass stopped with "uv still not found after install"
+      # right after installing uv. In a child process, with every PATH entry that
+      # holds uv.exe taken off (pass 1's bootstrap added one through GITHUB_PATH)
+      # and GITHUB_PATH unset, so the uv installed here reaches no later step.
+      # Pass 1's uv.exe in USERPROFILE\.local\bin is moved aside for the run and
+      # put back after it (Codex review Y6): the lookup before #462 prepended that
+      # directory and then asked for uv on PATH, so with that file there it found
+      # pass 1's uv and this pass went green on the old lookup; without it, that
+      # lookup finds no uv (every other PATH entry holding uv.exe is off) and stops
+      # with "uv still not found after install", exit 1. Read from the step, not run:
+      # Windows is not available to the lane.
+      - name: "Install with uv off PATH and UV_INSTALL_DIR naming another directory (#462)"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          AELIX_VERSION: v0.1.0
+        run: |
+          $custom = Join-Path $env:RUNNER_TEMP 'uv-custom-462'
+          $savedPath = $env:Path
+          $savedGithubPath = $env:GITHUB_PATH
+          $env:Path = (@($env:Path -split ';' | Where-Object { $_ -and -not (Test-Path -LiteralPath (Join-Path $_ 'uv.exe')) }) -join ';')
+          if (Get-Command uv -ErrorAction SilentlyContinue) { Write-Host "::error::uv is still on PATH: $((Get-Command uv).Source)"; exit 1 }
+          $defaultUv = Join-Path $env:USERPROFILE '.local\bin\uv.exe'
+          $aside = "$defaultUv.462-aside"
+          $moved = Test-Path -LiteralPath $defaultUv
+          if ($moved) { Move-Item -LiteralPath $defaultUv -Destination $aside }
+          $env:UV_INSTALL_DIR = $custom
+          $env:GITHUB_PATH = $null
+          $shell = (Get-Process -Id $PID).Path
+          & $shell -NoProfile -Command "Get-Content -Raw install.ps1 | Invoke-Expression"
+          $code = $LASTEXITCODE
+          if ($moved) { Move-Item -LiteralPath $aside -Destination $defaultUv }
+          $env:UV_INSTALL_DIR = $null
+          $env:GITHUB_PATH = $savedGithubPath
+          $env:Path = $savedPath
+          if ($code -ne 0) { Write-Host "::error::the install with uv off PATH and UV_INSTALL_DIR=$custom exited $code"; exit 1 }
+          if (-not (Test-Path -LiteralPath (Join-Path $custom 'uv.exe'))) { Write-Host "::error::the Astral installer did not put uv.exe in $custom"; exit 1 }
+          $v = (& aelix --version | Out-String).Trim()
+          if ($v -ne '0.1.0') { Write-Host "::error::aelix --version printed '$v' after the install with UV_INSTALL_DIR"; exit 1 }
+          Write-Host "uv went to $custom, install.ps1 found it there, and aelix --version prints $v"
+
       # What `uv tool uninstall aelix` does to this layout, for the guide and
       # ADR-0322 M12: printed, not asserted (the job's last step, so nothing after
       # it depends on what it leaves).
@@ -1068,6 +1111,40 @@ jobs:
           test "$(find "$vroot" -mindepth 1 -maxdepth 1 ! -name '.*' | wc -l | tr -d ' ')" = 1 \
             || { echo "::error::the failed install left a version directory: $(find "$vroot" -mindepth 1 -maxdepth 1)"; exit 1; }
           test ! -e "$vroot/.lock" || { echo "::error::the failed install left its lock"; exit 1; }
+
+      # #932: uv before 0.12 takes a pre-release only for a requirement that names
+      # one, so with uv 0.11.19 the line stopped on v0.1.0-beta.2 ("No solution
+      # found ... pre-releases weren't enabled") once PyPI had 0.1.0 of every aelix
+      # name; every other pass here runs the newest uv, which resolves it. Since #932
+      # every install takes the verified wheels as --constraints. uv 0.11.19 comes
+      # from Astral's installer for that version (install.sh's UV_VERSION takes the
+      # same installer, but only when no uv is on PATH, and this job has one), into
+      # a directory of its own, with GITHUB_PATH unset so no later step runs it.
+      # TMPDIR has a space in it, so the download directory does too, and with uv
+      # 0.11.19, which splits a --constraints path at a space, install.sh runs uv
+      # from the download directory with the file's name there (#932's fix round);
+      # everywhere else it runs uv from the caller's directory with the full path.
+      # ubuntu only.
+      - name: Downgrade with uv 0.11.19 (pass 9 - AELIX_VERSION=v0.1.0-beta.2, #932)
+        if: matrix.os == 'ubuntu-latest'
+        working-directory: ${{ runner.temp }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          uv011="$RUNNER_TEMP/uv-0.11.19"
+          curl -LsSf https://astral.sh/uv/0.11.19/install.sh | env -u GITHUB_PATH UV_INSTALL_DIR="$uv011" INSTALLER_NO_MODIFY_PATH=1 sh
+          test "$("$uv011/uv" --version | cut -d ' ' -f 2)" = 0.11.19
+          mkdir -p "$RUNNER_TEMP/t mp"
+          PATH="$uv011:$PATH" TMPDIR="$RUNNER_TEMP/t mp" AELIX_VERSION=v0.1.0-beta.2 sh -c "$(curl -fsSL "file://$GITHUB_WORKSPACE/install.sh")"
+
+      - name: Assert what the script promised (pass 9 - v0.1.0-beta.2 with uv 0.11.19)
+        if: matrix.os == 'ubuntu-latest'
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          E2E_ARM: pass 9 - v0.1.0-beta.2 with uv 0.11.19
+          E2E_EXPECT_TAG: v0.1.0-beta.2
+        run: sh "$GITHUB_WORKSPACE/.github/scripts/assert-install-sh.sh"
 
       # What `uv tool uninstall aelix` does to this layout, for the guide and
       # ADR-0322 M12: printed, not asserted (the job's last step).

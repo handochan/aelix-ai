@@ -1098,16 +1098,21 @@ def _step5_sh() -> str:
     """Step 5's lines from the install on, behind the script's own cleanup trap,
     which removes a version directory a stopped install built (#934). An install.sh
     from before #934 runs behind its own trap, which removes the download directory
-    only, so the rows run against it fail on what they check (ADR-0322's Tests)."""
+    only, so the rows run against it fail on what they check (ADR-0322's Tests).
+    Since #461 the EXIT trap exits 1 unless the script reached its last line, which
+    sets ``finished``: these lines stand for a run that goes on to Step 6, so they
+    end by setting it (a harmless assignment in an install.sh from before #461)."""
 
     text = _SH.read_text(encoding="utf-8")
     if 'lock_held=""\n' in text:
-        cleanup = text[text.index('lock_held=""\n') : text.index("trap 'cleanup; exit 143' TERM\n")]
-        cleanup += "trap 'cleanup; exit 143' TERM\n"
+        # Through the traps, whichever they are (#461 added HUP's), to the line after them.
+        cleanup = text[text.index('lock_held=""\n') : text.index("# Portable download shim")]
     else:
         start = text.index("cleanup() {")
         cleanup = text[start : text.index("\n", text.index("trap cleanup", start)) + 1]
-    return cleanup + "set -eu\n" + text[text.index("install_aelix() {") : text.index("# ── Step 6")]
+    # `install_aelix() (` since #932's fix round (a subshell), `{` before it.
+    step5 = text[text.index("install_aelix() ") : text.index("# ── Step 6")]
+    return cleanup + "set -eu\n" + step5 + "finished=yes\n"
 
 
 def _step5_ps1_layout() -> str:
@@ -1157,18 +1162,33 @@ def _printf(lines: list[str]) -> str:
     return "".join(x.replace("%", "%%") + "\\n" for x in lines)
 
 
+#: The wheels Step 4 verified for the release the Step 5 rows install (0.1.1), in
+#: SHA256SUMS order, and the constraints Step 5 makes of them (#932).
+_WHEELS = (
+    "aelix-0.1.1-py3-none-any.whl",
+    "aelix_agent_core-0.1.1-py3-none-any.whl",
+    "aelix_ai-0.1.1-py3-none-any.whl",
+    "aelix_coding_agent-0.1.1-py3-none-any.whl",
+)
+_CONSTRAINTS = ["aelix==0.1.1", "aelix-agent-core==0.1.1", "aelix-ai==0.1.1", "aelix-coding-agent==0.1.1"]
+
+
 class _Step5:
     """Step 5 with a stub uv and a stub current environment."""
 
-    def __init__(self, root: Path, shell: str, *, existing: bool = True) -> None:
+    def __init__(self, root: Path, shell: str, *, existing: bool = True, tmp_name: str = "tmp") -> None:
         self.root = root
         self.shell = shell
-        self.tmp = root / "tmp"
+        # The download directory; a name with a space stands for a TMPDIR with one (#932).
+        self.tmp = root / tmp_name
         self.tmp.mkdir(parents=True)
         self.calls = root / "uv-calls"
         self.codes = root / "codes"
         self.took = root / "check-took"
         self.dirs = root / "uv-dirs"
+        self.constraints_seen = root / "constraints-seen"
+        self.cwds = root / "uv-cwds"  # where each `tool install` ran (#932's fix round)
+        self.uv_version = "uv 0.11.19 (stub)"  # what `uv --version` prints
         self.tools = tools = root / "tools"
         self.bin = root / "bin"
         self.template = root / "template"
@@ -1186,13 +1206,28 @@ class _Step5:
         _exe(
             root / "stubs" / "uv",
             f'case "$1 $2" in\n'
-            f'  "tool dir") if [ "${{3-}}" = "--bin" ]; then echo "{self.bin}"; else echo "{tools}"; fi ;;\n'
-            f'  "tool install") shift 2; line="$*"; prev=""\n'
+            f'  "--version "*) cat "{root / "uv-version"}" ;;\n'
+            # `tool dir --bin` prints uv-bin-printed when a row writes one (uv prints a
+            # relative UV_TOOL_BIN_DIR as it is).
+            f'  "tool dir") if [ "${{3-}}" != "--bin" ]; then echo "{tools}"; '
+            f'elif [ -f "{root / "uv-bin-printed"}" ]; then cat "{root / "uv-bin-printed"}"; else echo "{self.bin}"; fi ;;\n'
+            f'  "tool install") shift 2; line="$*"; prev=""; pwd -P >> "{self.cwds}"\n'
+            # Each argument in <>, one call a line: where `line` cannot tell one with a
+            # space in it from two (#932's fix round).
+            f'    printf "<%s>" "$@" >> "{root / "uv-argv"}"; echo >> "{root / "uv-argv"}"\n'
+            f'    echo "${{UV_TOOL_BIN_DIR-}}" >> "{root / "uv-bin-dirs"}"\n'
+            f'    echo "${{UV_PYTHON_INSTALL_DIR-}}" >> "{root / "uv-python-install-dirs"}"\n'
             f'    for a in "$@"; do\n'
             f'      if [ "$prev" = "--with-requirements" ]; then line="$line | $(tr "\\n" ";" < "$a")"; fi\n'
+            # #932: what the constraints file holds when uv reads it (the cleanup
+            # removes it with the download directory before a row can look).
+            f'      if [ "$prev" = "--constraints" ] && [ -z "${{seen-}}" ]; then cp "$a" "{self.constraints_seen}"; seen=1; fi\n'
             f'      prev="$a"\n'
             f"    done\n"
             f'    echo "$line" >> "{self.calls}"\n'
+            # uv's default tool directory: none set, or (install.ps1's -Legacy since
+            # #932's fix round) the one `uv tool dir` named, set as it is.
+            f'    if [ "${{UV_TOOL_DIR-}}" = "{tools}" ]; then UV_TOOL_DIR=""; fi\n'
             f'    dest="${{UV_TOOL_DIR:-{tools}}}"\n'
             f'    echo "${{UV_TOOL_DIR:-default}}" >> "{self.dirs}"\n'
             f'    code=$(head -n 1 "{self.codes}"); sed 1d "{self.codes}" > "{self.codes}.n"; mv "{self.codes}.n" "{self.codes}"\n'
@@ -1238,6 +1273,7 @@ class _Step5:
         self.sh_override = ""  # shell lines after Step 5's functions, before it takes the lock
         self.ps1_prelude = ""  # PowerShell lines after the layout functions (overrides)
         self.extra_env: dict[str, str] = {}  # more environment for the run (#934 review C5)
+        self.cwd: Path | None = None  # the run's working directory (#932's fix round)
         self.timeout = 120
 
     def run(
@@ -1245,6 +1281,9 @@ class _Step5:
     ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
         # Step 5's cleanup removes the download directory, as the script's does (#934).
         self.tmp.mkdir(parents=True, exist_ok=True)
+        # The verified wheels Step 4 lists, which Step 5 turns into constraints (#932).
+        (self.tmp / ".wheels").write_text("".join(w + "\n" for w in _WHEELS), encoding="utf-8")
+        (self.root / "uv-version").write_text(self.uv_version + "\n", encoding="utf-8")
         self.codes.write_text("".join(f"{c}\n" for c in codes), encoding="utf-8")
         restore = [
             f"aelix-install: not carried: {x} - reinstall it with: X" for x in self.with_lines
@@ -1363,6 +1402,7 @@ class _Step5:
                 + 'function Write-Log { param([string]$Message) Write-Host "aelix-install: $Message" }\n'
                 'function Stop-WithError { param([string]$Message) Write-Host "aelix-install: ERROR: $Message"; exit 1 }\n'
                 f"$tmp = '{self.tmp}'; $target = 'aelix[tui]==0.1.1'; $AelixPython = '>=3.11,<3.15'; $version = '0.1.1'\n"
+                + "$wheels = @(" + ", ".join(f"'{w}'" for w in _WHEELS) + ")\n"
                 + _ps1_state()
                 + "try {\n"
                 + _step5_ps1_layout()
@@ -1376,6 +1416,7 @@ class _Step5:
         result = subprocess.run(
             argv,
             env=env,
+            cwd=self.cwd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT if merged else subprocess.PIPE,
             text=True,
@@ -1387,8 +1428,26 @@ class _Step5:
         calls = self.calls.read_text(encoding="utf-8").splitlines() if self.calls.exists() else []
         return result, calls
 
+    def runs_from_tmp(self) -> bool:
+        """Whether the line runs uv from the download directory (#932's fix round): a
+        uv before 0.13.0, which splits a --constraints value at spaces, and a download
+        directory with a space in it."""
+
+        m = re.match(r"uv (\d+)\.(\d+)\.", self.uv_version)
+        return " " in str(self.tmp) and m is not None and int(m[1]) == 0 and int(m[2]) < 13
+
+    def constraints_arg(self) -> str:
+        """The constraints file as uv gets it: by its name where uv runs from the
+        download directory, by its full path everywhere else (#932's fix round)."""
+
+        return "constraints.txt" if self.runs_from_tmp() else f"{self.tmp}/constraints.txt"
+
     def call(self, *requirements: str, file: str = "in.txt") -> str:
-        base = f"--force --find-links {self.tmp} --python >=3.11,<3.15 aelix[tui]==0.1.1"
+        # #932: every install takes the verified wheels as --constraints.
+        base = (
+            f"--force --find-links {self.tmp} --constraints {self.constraints_arg()}"
+            " --python >=3.11,<3.15 aelix[tui]==0.1.1"
+        )
         if not requirements:
             return base
         return f"{base} --with-requirements {self.tmp}/carry/{file} | {''.join(r + ';' for r in requirements)}"
@@ -1524,6 +1583,21 @@ def test_step5_starts_the_line_after_a_failed_kept_reinstall_on_its_own(
     assert "aelix-install: that reinstall failed; installing aelix with nothing carried over." in (
         lines
     ), result.stdout
+
+
+@pytest.mark.parametrize("shell", _SHELLS)
+def test_step5_starts_the_uv_tool_install_failed_error_on_its_own_line(tmp_path: Path, shell: str) -> None:
+    """uv's last hint does not end its line; the line's error after a failed install
+    starts on a line of its own (#464's open item, Codex review Y11). Before the fix round
+    install.sh's ``ERROR: uv tool install failed`` followed the hint on its line."""
+
+    box = _Step5(tmp_path, shell, existing=False)
+    (tmp_path / "uv-says").write_text("re-run with `--no-build-isolation`.", encoding="utf-8")
+    result, _ = box.run(1, merged=True)
+    assert result.returncode == 1, result.stdout
+    lines = result.stdout.splitlines()
+    assert "re-run with `--no-build-isolation`." in lines, result.stdout
+    assert any(ln.startswith("aelix-install: ERROR: uv tool install failed for ") for ln in lines), result.stdout
 
 
 @pytest.mark.parametrize("shell", _SHELLS)

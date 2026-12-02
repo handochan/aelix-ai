@@ -37,7 +37,10 @@
 #                  Set it to override, e.g. AELIX_PYTHON=3.12. An EMPTY
 #                  value means the default, not "no constraint" — see
 #                  Step 0. Widen it explicitly: AELIX_PYTHON='>=3.11'.
-#   UV_VERSION     Optional pin for the uv bootstrap (Astral installer).
+#   UV_VERSION     The uv version Step 2 installs when no uv is on PATH, with
+#                  Astral's installer for that version
+#                  (https://astral.sh/uv/<UV_VERSION>/install.sh). Default: the
+#                  newest. A uv already on PATH is used as it is.
 #   GITHUB_TOKEN   Optional; sent as a Bearer token on GitHub API calls to
 #                  avoid the 60/hr unauthenticated rate limit.
 
@@ -96,11 +99,29 @@ cleanup() {
   lock_held=""
   rm -rf "$tmp"
 }
-# INT and TERM exit after the cleanup: a trap that only cleans up lets the script go
-# on without its download directory and its lock.
-trap cleanup EXIT
-trap 'cleanup; exit 130' INT
-trap 'cleanup; exit 143' TERM
+# The line exits with the status it stopped with, after the cleanup (#461). bash 3.2,
+# macOS's /bin/sh, runs the EXIT trap with $? at 0 after an error that stops the shell
+# itself (an unset variable under `set -u`, a bad substitution, a readonly variable),
+# and a trap that only cleaned up then exited 0 with it: measured with such an error
+# injected after these traps, macOS /bin/sh and /bin/bash 3.2.57 exited 0, dash 2,
+# busybox sh 2, bash 5.2 1. So a 0 counts only once the script has reached its last
+# line, which sets `finished`; before that the line exits 1, what bash 3.2 exits with
+# when no trap is set. Any other status is kept as it is: die's 1, INT's 130, TERM's
+# 143, HUP's 129, dash's 2.
+# Each trap turns `set -e` off before the cleanup. Under it, a removal that failed
+# ended the trap there with rm's 1, in place of the status above, and left the
+# removals after it undone, the lock and the download directory after the build's
+# (an rm that fails, under macOS sh, bash 3.2 and dash: exit 1 for a run that
+# stopped with 37, for die, INT, TERM and a finished run; test_install_exit_status.py).
+finished=""
+trap 'stop_status=$?; set +e; cleanup; if [ "$stop_status" -eq 0 ] && [ -z "$finished" ]; then stop_status=1; fi; exit "$stop_status"' EXIT
+# INT, TERM and HUP exit after the cleanup: a trap that only cleans up lets the
+# script go on without its download directory and its lock. HUP is a closed terminal
+# or ssh session: dash runs no EXIT trap for a signal, so without a HUP trap the
+# download directory stayed (measured under dash).
+trap 'set +e; cleanup; exit 130' INT
+trap 'set +e; cleanup; exit 143' TERM
+trap 'set +e; cleanup; exit 129' HUP
 
 # Portable download shim (plain, no auth header): curl preferred, wget fallback.
 dl() {
@@ -187,14 +208,29 @@ if have uv; then
 else
   log "installing uv (Astral)..."
   _uv_installer="$tmp/uv-install.sh"
-  dl "https://astral.sh/uv/install.sh" "$_uv_installer" \
-    || die "failed to download the uv installer."
-  # INSTALLER_NO_MODIFY_PATH is left unset so the installer wires PATH; honor
-  # an optional UV_VERSION pin via the installer's version variable.
-  if [ -n "$UV_VERSION" ]; then
-    UV_INSTALL_VERSION="$UV_VERSION" sh "$_uv_installer" || die "uv install failed."
-  else
-    sh "$_uv_installer" || die "uv install failed."
+  # UV_VERSION picks Astral's installer for that version, which installs it: each
+  # installer installs its own version only (APP_VERSION in it). Until #464's fix
+  # round this set UV_INSTALL_VERSION for the newest installer, which no Astral
+  # installer reads (0.13.12's has no such name; asked for 0.11.19, it installed
+  # 0.13.12). https://astral.sh/uv/<version>/install.sh redirects to that release's
+  # uv-installer.sh (measured for 0.4.30, 0.5.6 and 0.11.19; a version with no
+  # release answers 404).
+  _uv_url="https://astral.sh/uv/install.sh"
+  if [ -n "$UV_VERSION" ]; then _uv_url="https://astral.sh/uv/$UV_VERSION/install.sh"; fi
+  dl "$_uv_url" "$_uv_installer" \
+    || die "failed to download the uv installer from $_uv_url."
+  # INSTALLER_NO_MODIFY_PATH is left unset so the installer wires PATH.
+  # Without HOME the installer looks the home directory up with getent, and with no
+  # home found and no directory named it stops: Astral's 0.13.12 under dash, for a uid
+  # with no passwd entry and no HOME (Linux docker), on its own
+  # "_install_dir_expr: parameter not set", exit 1. The line's message then says HOME
+  # is not set (#464 item 1, Codex review Y7); with a home found it goes on, and
+  # Step 2's search below says what it could not look in.
+  if ! sh "$_uv_installer"; then
+    if [ -z "${HOME-}" ]; then
+      die "uv install failed, and HOME is not set: the uv installer puts uv in ~/.local/bin unless UV_INSTALL_DIR, CARGO_DIST_FORCE_INSTALL_DIR, UV_UNMANAGED_INSTALL, XDG_BIN_HOME or XDG_DATA_HOME names another directory; set HOME and re-run."
+    fi
+    die "uv install failed."
   fi
   # Make uv visible to THIS process. Look where the Astral installer actually
   # put it, in ITS order (uv's install.sh, `install()`): UV_INSTALL_DIR, then
@@ -210,18 +246,45 @@ else
   # only; the old ${XDG_BIN_HOME:-$HOME/.local/bin} expanded HOME whenever
   # XDG_BIN_HOME was unset, so UV_INSTALL_DIR without HOME died under set -u
   # (bash: "HOME: unbound variable"; dash: "HOME: parameter not set").
+  #
+  # Which of <dir> and <dir>/bin comes first is Astral's own rule for a cargo home
+  # (its install.sh 0.13.12, lines 1237-1246; install.ps1 0.13.12, lines 411-425): a
+  # directory named above that is ${CARGO_HOME:-$HOME/.cargo} gets the cargo-home
+  # layout, uv in <dir>/bin, and any other the flat one, uv in <dir>. Until #462's fix
+  # round <dir> came first for every one, so a stale <dir>/uv beat the uv just put in
+  # a cargo home's bin (Codex review Y5). The other place stays in the list: Astral's
+  # installers before 0.5.0, which UV_VERSION can ask for, put UV_INSTALL_DIR's uv in
+  # <dir>/bin, and with nothing named, in the cargo home's bin (0.4.30, lines
+  # 1003-1008 and 1048-1070), the last place here. A uv is a file: `-x` alone also
+  # holds for a directory named uv (a checkout of uv's source in UV_INSTALL_DIR).
   _uv_bin=""
   _uv_tried=""
+  _uv_cargo="${CARGO_HOME:-${HOME-}/.cargo}"
   for _d in "${UV_INSTALL_DIR-}" "${CARGO_DIST_FORCE_INSTALL_DIR-}" \
             "${UV_UNMANAGED_INSTALL-}" "${XDG_BIN_HOME-}" \
-            "${XDG_DATA_HOME:+$XDG_DATA_HOME/../bin}" "${HOME:+$HOME/.local/bin}"; do
+            "${XDG_DATA_HOME:+$XDG_DATA_HOME/../bin}" "${HOME:+$HOME/.local/bin}" \
+            "${CARGO_HOME:-${HOME:+$HOME/.cargo}}"; do
     [ -n "$_d" ] || continue
-    for _c in "$_d" "$_d/bin"; do
+    _c1="$_d"
+    _c2="$_d/bin"
+    if [ "$_d" = "$_uv_cargo" ]; then _c1="$_d/bin"; _c2="$_d"; fi
+    for _c in "$_c1" "$_c2"; do
       _uv_tried="$_uv_tried '$_c'"
-      if [ -x "$_c/uv" ]; then _uv_bin="$_c"; break 2; fi
+      if [ -f "$_c/uv" ] && [ -x "$_c/uv" ]; then _uv_bin="$_c"; break 2; fi
     done
   done
-  [ -n "$_uv_bin" ] || die "uv still not found after install (looked in:$_uv_tried); add the directory the uv installer named above to PATH and re-run."
+  # Without HOME there is no ~/.local/bin to look in, and with none of the variables
+  # above set either, the list was empty: "(looked in:)" (#464). The message says why.
+  # (Astral's installer then takes the home directory from `getent passwd`, which
+  # this script does not read: Step 5 stops without HOME or XDG_DATA_HOME anyway.)
+  if [ -z "$_uv_bin" ]; then
+    if [ -n "${HOME-}" ]; then
+      die "uv still not found after install (looked in:$_uv_tried); add the directory the uv installer named above to PATH and re-run."
+    elif [ -n "$_uv_tried" ]; then
+      die "uv still not found after install (looked in:$_uv_tried; not in ~/.local/bin, because HOME is not set); add the directory the uv installer named above to PATH, or set HOME, and re-run."
+    fi
+    die "uv still not found after install: HOME is not set, and neither is any of UV_INSTALL_DIR, CARGO_DIST_FORCE_INSTALL_DIR, UV_UNMANAGED_INSTALL, XDG_BIN_HOME and XDG_DATA_HOME, which name where the uv installer puts uv, so there was no directory to look in; set HOME and re-run."
+  fi
   PATH="$_uv_bin:$PATH"
   export PATH
   have uv || die "uv still not found after install; add '$_uv_bin' to PATH and re-run."
@@ -387,6 +450,24 @@ log "interpreter request: $AELIX_PYTHON"
 # Since #934 every one of those installs goes into the NEW version directory
 # (Step 5a), and the current environment is only read.
 #
+# THE RELEASE'S OWN PRE-RELEASES (#932). uv before 0.12 resolves with the
+# prerelease mode if-necessary-or-explicit: it takes a pre-release only for a
+# requirement that names one, or for a package that has no final release at all.
+# aelix==0.1.0b2 pins aelix-agent-core==0.1.0b2 in its own metadata, which is not a
+# requirement of this command, and since 0.1.0 is on PyPI every aelix name has a
+# final release, so with uv 0.11.19 a downgrade to v0.1.0-beta.2 stopped with "No
+# solution found ... pre-releases weren't enabled" and exit 1. uv 0.12 made
+# if-necessary the default, which resolves it. So every install below takes
+# --constraints with each wheel Step 4 verified, at its version (constraints.txt):
+# with them uv 0.11.19 and 0.13.12 both install 0.1.0b2 (measured for #932), and
+# no other package may take a pre-release, as every third-party dependency could
+# under --prerelease=allow; --prerelease-package is not in uv 0.11.19. Not --with:
+# that is a requirement in the receipt, which the carry above would hand to the
+# next install. uv writes the constraints into uv-receipt.toml as requirements,
+# not as the file's path (measured on 0.11.19 and 0.13.12), so the file goes with
+# $tmp. The rest of #932's fix round is at install_aelix below: which uv takes the
+# flag, the working directory, the caller's UV_CONSTRAINT and the four names.
+#
 # ── Step 5a: a new version beside the running one (#934, ADR-0322) ───────────
 # Until #934 this step ran `uv tool install --force` on the one tool environment,
 # and uv (from 0.11.0) deletes that environment entry by entry before it builds
@@ -404,7 +485,8 @@ log "interpreter request: $AELIX_PYTHON"
 #   to $vroot/<name>/aelix/bin/aelix, replaced with rename(2). That script's
 #   shebang names its own directory's python, so a session runs from the real path
 #   of its version. uv's tool path ($(uv tool dir)/aelix) becomes a symlink to the
-#   same environment, for `uv tool list` and for the next install to find it.
+#   same environment, for the next install to find it (`uv tool list` lists no tool
+#   whose directory is a link, ADR-0322 M11).
 #   Nothing runs through that symlink: Python does not resolve a venv path through
 #   one, so a session started through it imports from whatever it points at later
 #   (measured on macOS for #934, ADR-0322 M7);
@@ -420,10 +502,90 @@ log "interpreter request: $AELIX_PYTHON"
 # replaced by the symlink when nothing runs from it. While something does, the
 # launcher still switches, and the old directory stays where it is (a running
 # session imports from it) until an install after those sessions end.
-install_aelix() {
+#
+# uv runs from the directory the line runs in, as before #932, and takes the
+# constraints file by its full path, except where uv cannot read that path: uv before
+# 0.13.0 splits a --constraints value at spaces, as it splits UV_CONSTRAINT (measured:
+# 0.11.19 read '<dir with spaces>/constraints.txt' as three files and 0.12.23 split it,
+# 0.13.0 and 0.13.12 read it whole; a --with-requirements or --find-links path with a
+# space was read whole), and $tmp has a space wherever TMPDIR does on Linux (macOS's
+# mktemp -d put it under /var/folders with TMPDIR set, measured). For that uv and
+# such a $tmp ($uv_cd, below) uv runs from $tmp and takes the file by its name there
+# (#932's fix round, Codex review Y1), and the relative paths uv would read against
+# the line's directory are made full first:
+# AELIX_PYTHON when it names an interpreter by its path, UV_PYTHON_INSTALL_DIR, and the
+# caller's UV_CONSTRAINT entries (below). Running every install from $tmp broke the
+# last two (verify N1: a relative UV_CONSTRAINT made full under a directory with a
+# space, which uv split; N2: a relative UV_PYTHON_INSTALL_DIR put the interpreter in
+# $tmp, which the cleanup removed after a "done"). From $tmp uv reads no project
+# configuration: `uv tool` takes the user's and the system's only (uv
+# crates/uv/src/lib.rs, "For commands that operate at the user-level, ignore local
+# configuration", 0.11.19 line 287, 0.13.12 line 326; measured on 0.5.5, 0.5.6,
+# 0.11.19 and 0.13.12 with a uv.toml and a pyproject.toml [tool.uv] planted in and
+# above the working directory, which `uv pip compile` there read), so nothing in $tmp
+# or above it changes the install. The subshell keeps the cd, IFS and set -f to
+# itself; $uv_constraints is one argument per line (below).
+install_aelix() (
+  if [ -n "$uv_cd" ]; then
+    case "$AELIX_PYTHON" in /*) ;; */*) AELIX_PYTHON="$PWD/$AELIX_PYTHON" ;; esac
+    case "${UV_PYTHON_INSTALL_DIR-}" in ''|/*) ;; *) UV_PYTHON_INSTALL_DIR="$PWD/$UV_PYTHON_INSTALL_DIR"; export UV_PYTHON_INSTALL_DIR ;; esac
+    cd "$tmp" || exit 1
+  fi
+  IFS='
+'
+  set -f
   UV_TOOL_DIR="$new_root" UV_TOOL_BIN_DIR="$new_root/bin" PATH="$new_root/bin:$PATH" \
-    uv tool install --force --find-links "$tmp" --python "$AELIX_PYTHON" "$target" "$@"
-}
+    uv tool install --force --find-links "$tmp" $uv_constraints --python "$AELIX_PYTHON" "$target" "$@"
+)
+# The release's four distributions, each at the release's version when Step 4
+# verified a wheel of it at that version (Codex review Y4); a name with none gets no
+# line, which is how the line installed it before #932, and any other wheel the
+# manifest lists (one named like an extension, a second version of a name) adds none.
+# <name>==<version> from the file name, the name's underscores back to hyphens
+# (aelix_agent_core-0.1.0b2-py3-none-any.whl gives aelix-agent-core==0.1.0b2); a
+# PEP 440 version has no hyphen (see above).
+awk -v v="$version" '{ split($0, f, "-") } f[2] == v && (f[1] == "aelix" || f[1] == "aelix_agent_core" || f[1] == "aelix_ai" || f[1] == "aelix_coding_agent") { n = f[1]; gsub(/_/, "-", n); print n "==" v }' "$tmp/.wheels" > "$tmp/constraints.txt"
+# uv's version, read once: `uv tool install` takes --constraints from uv 0.5.6 on
+# (0.5.5's --help has none; uv 0.5.5 stopped the line with "unexpected argument
+# '--constraints' found" where the line before #932 installed v0.1.1: verify F1, Codex
+# review Y3). With an older uv, or one whose version cannot be read, the line installs
+# as it did before #932 and says so.
+uv_version="$(uv --version 2>/dev/null </dev/null | awk 'NR == 1 && $1 == "uv" && $2 ~ /^[0-9]+\.[0-9]+\.[0-9]+/ { print $2 }')" || uv_version=""
+uv_constraints=""
+uv_cd=""
+if [ -n "$uv_version" ] && printf '%s\n' "$uv_version" | awk -F. '{ exit !($1 + 0 > 0 || $2 + 0 > 5 || ($2 + 0 == 5 && $3 + 0 >= 6)) }'; then
+  # The file by its full path; by its name from $tmp only where a uv before 0.13.0
+  # would split that path at a space (install_aelix above).
+  uv_constraints="--constraints
+$tmp/constraints.txt"
+  case "$tmp/constraints.txt" in
+    *' '*)
+      if printf '%s\n' "$uv_version" | awk -F. '{ exit !($1 + 0 == 0 && $2 + 0 < 13) }'; then
+        uv_cd=yes
+        uv_constraints="--constraints
+constraints.txt"
+      fi ;;
+  esac
+  # uv reads UV_CONSTRAINT only when no --constraints is given (measured on 0.5.6,
+  # 0.11.19 and 0.13.12), so each of the caller's entries goes on as one more, split
+  # at spaces as uv splits it (0.11.19 and 0.13.12 both split UV_CONSTRAINT; Codex
+  # review Y2), as given, so uv reads a relative one against the line's directory as
+  # it reads UV_CONSTRAINT; where uv runs from $tmp a relative one is made absolute
+  # against that directory first.
+  while IFS= read -r _c; do
+    [ -n "$_c" ] || continue
+    if [ -n "$uv_cd" ]; then case "$_c" in /*|*://*) ;; *) _c="$PWD/$_c" ;; esac; fi
+    uv_constraints="$uv_constraints
+--constraints
+$_c"
+  done <<AELIX_UV_CONSTRAINT
+$(printf '%s\n' "${UV_CONSTRAINT-}" | tr ' ' '\n')
+AELIX_UV_CONSTRAINT
+elif [ -n "$uv_version" ]; then
+  log "uv $uv_version has no --constraints for 'uv tool install' (uv 0.5.6 and later have it), so this installs as the line did before #932, and a pre-release of aelix may not resolve with it: 'uv self update', or the package manager that installed uv, gives a newer uv."
+else
+  log "'uv --version' did not give a version, so this installs without --constraints, as the line did before #932, and a pre-release of aelix may not resolve: a uv from 0.5.6 on takes them ('uv self update')."
+fi
 tool_dir="$(uv tool dir </dev/null)" \
   || die "'uv tool dir' failed, so this installer cannot tell where aelix is installed."
 bin_dir="$(uv tool dir --bin </dev/null)" \
@@ -529,8 +691,10 @@ unchanged() {
 }
 # die_install: uv could not build the new version. The interpreter hint only when
 # no interpreter inside the request is installed here (#934): it used to follow
-# every failure, os error 5 included, and point away from the cause.
+# every failure, os error 5 included, and point away from the cause. It starts on a
+# line of its own (after_uv): uv's last hint may not end its line.
 die_install() {
+  after_uv
   _why="uv tool install failed for '$target' (interpreter request: '$AELIX_PYTHON'); uv's message is above."
   if ! uv python find "$AELIX_PYTHON" >/dev/null 2>&1 </dev/null; then
     _why="$_why No Python inside that request is installed here, and uv did not download one (managed downloads off with UV_PYTHON_DOWNLOADS=never, or no network): install one, or set AELIX_PYTHON — but read Step 5 first: a release up to 0.1.0b2 pins openai<2.0, which dies mid-turn on 3.14 (#262)."
@@ -1325,21 +1489,23 @@ if [ -d "$bin_dir/aelix" ]; then
 fi
 switched=yes
 # uv's tool path follows. When it cannot (its directory is read-only, or a file), it
-# keeps leading to the version before, which `gc` then keeps (`protected`), and
-# 'uv tool list' names that version until an install can move it.
+# keeps leading to the version before, which `gc` then keeps (`protected`) until an
+# install can move it. `uv tool list` names no tool whose directory is a link (ADR-0322
+# M11), so on this layout it names aelix only while uv's tool path is the real
+# directory of an install before #934; the lines below say what the path leads to.
 # `ln -sfn`, not `ln -s` + `mv -f`: mv onto a symlink to a directory moves into that
 # directory (BSD and GNU alike, ADR-0322). Nothing runs through this link.
 if ! mkdir -p "$tool_dir" 2>/dev/null; then
-  log "could not create $tool_dir, so $tool_link does not lead to aelix $version; 'uv tool list' does not name it until an install that can."
+  log "could not create $tool_dir, so $tool_link does not lead to aelix $version until an install that can."
 elif [ -L "$tool_link" ] || [ ! -e "$tool_link" ]; then
   ln -sfn "$new_env" "$tool_link" \
-    || log "could not point $tool_link at $new_env; 'uv tool list' names the version before this one, which is kept, until an install that can."
+    || log "could not point $tool_link at $new_env; it leads to the version before this one, which is kept, until an install that can."
 elif [ -d "$tool_link" ]; then
   if _legacy="$(holders "$tool_link")" && [ -z "$_legacy" ]; then
     _parked="$park_root/.aelix-legacy-$(date +%s)-$$"
     if mv "$tool_link" "$_parked"; then
       ln -s "$new_env" "$tool_link" \
-        || log "could not point $tool_link at $new_env; 'uv tool list' does not list aelix until the next install."
+        || log "could not point $tool_link at $new_env; it leads nowhere until the next install."
     else
       log "could not move the aelix installed before #934 out of $tool_link; 'uv tool list' names it until the next install."
     fi
@@ -1479,3 +1645,5 @@ case "$_first" in
     fi
     ;;
 esac
+# The script's last line: the EXIT trap keeps a 0 status only from here on (#461).
+finished=yes

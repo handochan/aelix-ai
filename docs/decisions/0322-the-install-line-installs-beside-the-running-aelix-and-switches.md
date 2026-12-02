@@ -2,7 +2,8 @@
 
 Status: Accepted (2026-11-30, #934). Amended 2026-12-02 (#939): D2's switch stops, with
 the installed aelix as it was, when a directory or a link to one is in the launcher's
-place (the note of 2026-12-02).
+place (the note of 2026-12-02, #939). Note 2026-12-02 (#464): what `uv tool upgrade aelix`
+does to this layout, measured.
 Date: 2026-11-30
 Issue: [#934](https://github.com/handochan/aelix-ai/issues/934)
 Amends: ADR-0321 (D1: the carried extensions are read from the current environment
@@ -536,3 +537,39 @@ not run on Windows; the rows run it under pwsh on macOS. On Windows,
 `[IO.Directory]::Exists`, which the check uses for a link, may also be true for a
 dangling directory symlink (inferred from .NET's source by Codex round 1). The line
 then stops and asks for it to be moved, which the message covers.
+
+## Note (2026-12-02, #464): `uv tool upgrade aelix` over this layout
+
+#464's second item asked what `uv tool upgrade aelix` does to an install the line
+made, and whether "run the install line again" is enough. #383 measured it on the
+layout before this ADR (exit 1, nothing changed). On this layout, in a scratch HOME
+with an install of v0.1.1 and `aelix-starter-ext` from a local git commit, made by
+`127b5ff1`'s line and by the line of #932 (whose receipt also names its constraints,
+ADR-0324), with uv 0.11.19 and with 0.13.12 (macOS; evidence
+`.omc/specs/installer-batch-2026-12-02/impl/464/item2/`):
+
+- `uv tool list` prints `No tools installed` (M11).
+- `uv tool upgrade aelix` exits 1 with `Failed to read --find-links directory: <the
+  line's download directory>` (the receipt's `find-links`, which the line deleted);
+  with `--reinstall` too (run on the boxes of #932's line). Nothing changes: `aelix --version`, the launcher's
+  target, uv's tool path, the versions directory, the extension, and a sha256 over
+  every file of the environment (`.pyc` left out) read the same before and after.
+- `uv tool upgrade --all` prints `Nothing to upgrade` and exits 0, with nothing
+  changed: it does not see a tool whose directory is a link.
+
+So in the state the line leaves, `uv tool upgrade` only fails, and running the line
+again is what upgrades. It is not a guard the line sets on purpose: with that
+directory made again, empty (`assert-install-sh.sh` does so for its upgrade check;
+run on the boxes of `127b5ff1`'s line), uv 0.11.19's `uv tool upgrade aelix` modified the running version's environment in
+place and removed the extension from it, and `--reinstall` reinstalled packages into
+it in place with both uv versions; 0.13.12 without `--reinstall` printed `Nothing to
+upgrade`. The guide says not to make that directory again. Nothing here was run on
+Windows or with a session open.
+
+Two more things hold for that state (#932's fix round, Codex review): by reading uv
+0.11.19's `crates/uv/src/commands/tool/upgrade.rs`, `uv tool upgrade` replays the
+receipt's saved constraints (ADR-0324), and both CI upgrade assertions
+(`assert-install-sh.sh`, `assert-install-ps1.ps1`) make that directory again before
+they run it, so they check the state where the directory exists, not the one the
+guide describes. Neither is guarded: a user reaches it only by making a random
+`mktemp` name again.

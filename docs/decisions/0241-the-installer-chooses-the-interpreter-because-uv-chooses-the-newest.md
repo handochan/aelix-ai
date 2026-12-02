@@ -1,6 +1,6 @@
 # 0241. The installer chooses the interpreter, because uv chooses the newest one
 
-Status: Accepted (2026-09-13) — Amended 2026-10-08 (#192: CI runs the whole range); 2026-10-14 (#279: CI executes install.sh); superseded in part 2026-10-14 (#278)
+Status: Accepted (2026-09-13) — Amended 2026-10-08 (#192: CI runs the whole range); 2026-10-14 (#279: CI executes install.sh); superseded in part 2026-10-14 (#278); note 2026-12-02 (#461, #462, #464: install.ps1's Step 2 looks where uv went; the exit status survives the cleanup; its fix round the same day)
 Superseded in part by: [ADR-0265](0265-python-3-14-is-supported-and-the-installer-asks-for-the-range-of-the-release-it-installs.md)
 — the fixed default `>=3.11,<3.14`, "Widening is not a one-line edit" and the
 runtime guard "What this does NOT close" proposed. The flag itself, the
@@ -444,3 +444,115 @@ post-condition script, which choose between them by naming 0.1.0b1 and 0.1.0b2.
 `tests/test_ci_python_matrix.py` reads the newer range. Everything else here
 stands: the flag is still permanent, an empty `AELIX_PYTHON` still means the
 default, and the measurements are still the reason.
+
+## Note (2026-12-02, #461, #462, #464): install.ps1's Step 2 looks where uv went, and the line's exit status survives its cleanup
+
+**#462.** The #279 amendment above left install.ps1's Step 2, which looked only in
+`.local\bin` under `USERPROFILE`, to a follow-up. It now looks where Astral's
+install.ps1 0.13.12 puts uv (`Install-Binary`, its lines 396-488), in that
+installer's order: `UV_INSTALL_DIR`, `CARGO_DIST_FORCE_INSTALL_DIR`,
+`UV_UNMANAGED_INSTALL` (each flat, or `<dir>\bin` for a cargo home), `XDG_BIN_HOME`,
+`XDG_DATA_HOME\..\bin`, then `$HOME\.local\bin`, with PowerShell's `$HOME`, which that
+installer reads in the same session (install.ps1 runs it through `Invoke-Expression`).
+The first directory holding uv wins, and the failure names every place it looked.
+`tests/packaging_gate/test_install_ps1_uv_bootstrap.py` runs install.ps1's Step 2
+under pwsh on macOS with a stand-in for Astral's installer (30 rows, all failing on
+`127b5ff1`, 29 of them on its `uv still not found after install`). Windows itself is measured only
+by the `install.ps1 e2e` job's pass with every PATH entry holding `uv.exe` taken off
+and `UV_INSTALL_DIR` naming another directory.
+
+**#464, item 1.** With HOME unset and none of those variables set, install.sh's
+Step 2 died with `uv still not found after install (looked in:)`. It now says HOME
+is not set, names the variables, and says to set HOME; with a list but no HOME it adds
+that `~/.local/bin` was not looked in because HOME is not set
+(`test_install_sh_uv_bootstrap.py`, two rows failing on `127b5ff1`). install.ps1 says
+the same for an empty `$HOME`; by code reading, Astral's install.ps1 stops before it
+in that case (its lines 486-488 and 671-676).
+
+**#461.** The EXIT trap behind the `trap cleanup` row of the table above exited 0
+after an error that stops the shell itself under bash 3.2, macOS's `/bin/sh`, so
+such a pass would have reached its assert step green: with an unset variable read
+right after the traps, macOS `/bin/sh` and `/bin/bash` 3.2.57 exited 0, `/bin/dash`
+2, busybox `sh` 2 and bash 5.2.37 1. The trap now keeps the status it is given and
+keeps a 0 only once the script has reached its last line
+(`tests/packaging_gate/test_install_exit_status.py`). The sweep of `127b5ff1` found no
+expansion the script itself reaches with its variable unset, so the rows inject the
+error. install.ps1 needed no change: under pwsh 7.6.5 on macOS, a StrictMode error, a
+`throw`, `Stop-WithError` and a native failure under
+`$PSNativeCommandUseErrorActionPreference` each exit 1 through its `finally`, run with
+`-File` and through `Invoke-Expression`, in the three modes of the Step 5 rows.
+Windows PowerShell 5.1 was not run.
+
+### The fix round (2026-12-02)
+
+The batch's independent verify and Codex review (ids Y5 to Y11) found the
+following; each fix is the lead's call in the fix brief, and the rows named fail on
+the line before the fix round
+(`.omc/specs/installer-batch-2026-12-02/fix-installer-r1/`).
+
+**#462, which place first.** Both installers looked in `<dir>` before `<dir>/bin` for
+every directory, so with `UV_INSTALL_DIR` the cargo home a stale `<dir>/uv` beat the
+uv Astral had just put in `<dir>/bin` (install.sh had the same order since #279).
+They now follow Astral's rule: a directory named by `UV_INSTALL_DIR`,
+`CARGO_DIST_FORCE_INSTALL_DIR` or `UV_UNMANAGED_INSTALL` that is
+`${CARGO_HOME:-$HOME/.cargo}` gets the cargo-home layout (Astral's install.sh 0.13.12,
+lines 1237-1246; install.ps1, lines 411-425), so `<dir>/bin` is looked in first
+there, and `<dir>` first anywhere else. The lines apply that rule to every place they
+look, which is wider than Astral's installers, which apply it only to
+`UV_INSTALL_DIR`, `CARGO_DIST_FORCE_INSTALL_DIR` and `UV_UNMANAGED_INSTALL`; the
+difference matters only when one of the other places is the cargo home and a stale
+and a fresh uv sit in it and its `bin` (the verify's second round, N4, by reading
+both). The other place stays in the list, and the cargo home's own bin is the last
+place: Astral's installers before 0.5.0, which
+`UV_VERSION` can now ask for, put `UV_INSTALL_DIR`'s uv in `<dir>/bin` and, with
+nothing named, in the cargo home's bin (0.4.30, lines 1003-1008 and 1048-1070;
+measured: `UV_VERSION=0.4.30` with no uv on PATH put uv in `~/.cargo/bin`, and the
+line installed v0.1.1). A directory named `uv` (`uv.exe`) is passed over in both
+installers (install.sh's `[ -x ]` took one before the fix round). Rows:
+`test_install_sh_uv_bootstrap.py` and `test_install_ps1_uv_bootstrap.py` (a stale
+flat uv and a fresh `bin/uv` in a cargo home, with and without `CARGO_HOME`; both of
+`CARGO_DIST_FORCE_INSTALL_DIR` and `UV_UNMANAGED_INSTALL` named; a directory named
+uv; the cargo home's bin). The `install.ps1 e2e` job's pass with `UV_INSTALL_DIR`
+went green with the lookup before #462 restored, since pass 1's uv was still in
+`USERPROFILE\.local\bin`, the one place that lookup prepended; the step now moves
+that file aside for the run and puts it back after, so that lookup finds no uv and
+stops with `uv still not found after install` (read from the step: Windows is not
+available to the lane; `test_ci_install_sh_e2e.py` holds the step's order).
+
+**#464 item 1, which message when.** With HOME unset and no directory named, Astral's
+installer looks the home directory up with `getent`:
+
+- When it finds none, the installer itself stops: Astral's 0.13.12 under dash, for a
+  uid with no passwd entry and no HOME (Linux docker), on its own
+  `_install_dir_expr: parameter not set`, exit 1. install.sh then says `uv install
+  failed, and HOME is not set: ...`, naming the variables, where the line before the
+  fix round said `uv install failed.` (`test_a_failed_uv_install_says_home_is_not_set`).
+- When it finds one (root in a container, the verify's `p464-linux`), it installs uv
+  there, and Step 2's search, which does not read `getent`, says `uv still not
+  found after install: HOME is not set, ...` (the round-1 rows above).
+- install.ps1: Astral's install.ps1 with nowhere to put uv runs its own `exit 1`, and
+  `exit` inside `Invoke-Expression` ends install.ps1 too (pwsh 7.6.5, a stand-in
+  that exits), so with `$HOME` empty and none of the five variables set, install.ps1
+  says so before running the installer; an installer that throws instead gets the
+  same sentence after `uv install failed:`. On Windows `$HOME` is the profile
+  directory, so this is all but unreachable there.
+
+**#464, `UV_VERSION`.** Both installers set `UV_INSTALL_VERSION` for the newest
+installer, which no Astral installer reads (0.13.12's has no such name; asked for
+0.11.19 it installed 0.13.12). They now download Astral's installer for that version,
+`https://astral.sh/uv/<version>/install.sh` (`.ps1`), which redirects to that
+release's `uv-installer.sh` (measured for 0.4.30, 0.5.6 and 0.11.19; 9.9.9 answers
+404, and the line names the URL it could not download). Measured: `UV_VERSION=0.5.6`
+with no uv on PATH installed uv 0.5.6 and v0.1.1. A uv already on PATH is used as it
+is.
+
+**#461, the cleanup.** Under `set -e` a removal that failed inside a trap ended the
+trap there: the line exited 1 for a run that stopped with 37, for INT, TERM and a
+finished run, and a failed build removal left the lock and the download directory
+(macOS sh, bash 3.2 and dash, an `rm` stub that fails). Each trap now turns `set -e`
+off first. HUP had no trap: the shell died of the signal, and dash, which runs no
+EXIT trap for a signal, left the download directory; a HUP trap now cleans up and
+exits 129 (`test_install_exit_status.py`, under sh, bash and dash). A TERM after the
+launcher's rename and before `switched=yes` still exits 143 with the new launcher in
+place; the cleanup's `protected` keeps that build (this predates the batch;
+`test_install_versions.py` injects TERM there).

@@ -22,6 +22,76 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
 
 ### Fixed
 
+- **A pre-release of aelix installs, and the line goes back to one, with a uv from
+  0.5.6 to before 0.12 (#932, ADR-0324).** uv 0.11.19 takes a pre-release only for
+  a requirement that names one, and since 0.1.0 is on PyPI the siblings that
+  `aelix==0.1.0b2` pins were none: `AELIX_VERSION=v0.1.0-beta.2` stopped with `No
+  solution found ... pre-releases weren't enabled` and exit 1, over v0.1.1 or in an
+  empty HOME (macOS), and over v0.1.0 in Linux docker. Every `uv tool install` of
+  both installers now takes `--constraints` with aelix's four distributions at the
+  release's version, by the file's full path, from the directory the line runs in
+  as before. Only a uv before 0.13.0, which splits a `--constraints` value at
+  spaces, with a temp directory that has a space (a `TMPDIR` with one on Linux, a
+  profile such as `C:\Users\Jane Doe` on Windows) runs from the download directory
+  with the file named there, and a relative `AELIX_PYTHON` path,
+  `UV_PYTHON_INSTALL_DIR` or `UV_CONSTRAINT` entry is made a full path for it first.
+  The caller's `UV_CONSTRAINT` entries go on as more `--constraints`. A uv before
+  0.5.6, which has no `--constraints` for `uv tool install`, gets the command from
+  before #932 and a line saying a pre-release may not resolve and that `uv self
+  update` gives a newer uv. Measured with this line in a scratch HOME on macOS:
+  v0.1.1, then beta.2, then v0.1.1 exit 0 each with uv 0.5.6, 0.11.19 and 0.13.12
+  (beta.2 as 0.1.0b2); with 0.5.5, 0 / 1 (`No solution found`, as before #932) / 0;
+  with uv 0.11.19, a relative `UV_CONSTRAINT` from a directory with a space and a
+  relative `UV_PYTHON_INSTALL_DIR` install, and `aelix` runs after the line. In
+  Linux docker with a `TMPDIR` with a space, v0.1.1 then beta.2 exit 0 with uv
+  0.11.19, where the line before this fix round stopped on the first with `File not
+  found`, and with uv 0.13.12. There, with uv 0.11.19, a relative `UV_CONSTRAINT`
+  from a directory that has a space still stops with `File not found` (ADR-0324's
+  known limits). The `install.sh e2e` job on ubuntu downgrades to beta.2 with uv
+  0.11.19 and a `TMPDIR` with a space. install.ps1 with a uv before 0.12 was not run.
+
+- **install.ps1 finds the uv it just installed wherever the Astral installer put it
+  (#462).** It looked only in `.local\bin` under `USERPROFILE`, so with
+  `UV_INSTALL_DIR`, `CARGO_DIST_FORCE_INSTALL_DIR`, `UV_UNMANAGED_INSTALL`,
+  `XDG_BIN_HOME` or `XDG_DATA_HOME` set the line stopped with `uv still not found
+  after install` right after installing uv. It now looks where Astral's install.ps1
+  0.13.12 puts uv, in that installer's order, as install.sh has since #279, and the
+  failure names every place it looked. In a cargo home both installers now look in
+  its `bin` first, as Astral's installers put uv there, so a stale uv beside it no
+  longer wins; a directory named `uv` is passed over; and the cargo home's `bin`,
+  where an Astral installer before 0.5.0 puts uv, is the last place looked. Run under
+  pwsh on macOS with a stand-in for Astral's installer
+  (`test_install_ps1_uv_bootstrap.py`); on Windows only by the `install.ps1 e2e`
+  job's pass with uv off PATH, `UV_INSTALL_DIR` set and the default directory's uv
+  moved aside.
+
+- **With no HOME, the install line says why it found no uv (#464).** With HOME
+  and every uv directory variable unset, Step 2 stopped with `uv still not found
+  after install (looked in:)`. Which message you get now depends on Astral's
+  installer: when it finds no home directory either, it stops itself (its 0.13.12
+  under dash: `_install_dir_expr: parameter not set`), and install.sh's `uv install
+  failed` now says HOME is not set and names the variables; when it finds one with
+  `getent`, Step 2 says HOME is not set, names the variables the uv installer chooses
+  from and, with only HOME missing, that `~/.local/bin` was not looked in.
+  install.ps1, whose Astral installer ends the script with its own `exit 1`, says
+  `$HOME` is empty before running it. `UV_VERSION` now installs that version of uv,
+  with Astral's installer for it (`https://astral.sh/uv/<version>/install.sh`); it
+  used to set `UV_INSTALL_VERSION`, which no Astral installer reads, so the newest uv
+  was installed. The `uv tool install failed` error starts on its own line.
+
+- **A failed install no longer exits 0 on macOS's `/bin/sh` (#461).** install.sh
+  runs under `set -eu` with an EXIT trap that cleans up; bash 3.2, macOS's `/bin/sh`,
+  runs that trap with `$?` at 0 after an error that stops the shell itself, and the
+  line then exited 0. With an unset variable read right after the traps, macOS
+  `/bin/sh` and `/bin/bash` exited 0 (dash 2, busybox `sh` 2, bash 5.2 1); now the
+  trap keeps the status it is given and keeps a 0 only after the script's last line,
+  so the line exits 1 there. No such error was found on the line's own path; the
+  rows inject one (`test_install_exit_status.py`). `die`'s 1, INT's 130 and TERM's
+  143 are unchanged, and now survive a removal in the cleanup that fails (it used to
+  end the trap with exit 1 and leave the lock and the download directory, under sh,
+  bash and dash). A closed terminal (HUP) now cleans up and exits 129; dash used to
+  leave the download directory.
+
 - **Re-running the install line while aelix runs works, and the open sessions keep
   running (#934, ADR-0322).** On Windows the line stopped with `os error 5` or `32`
   when an aelix session was open, after uv had already deleted half of aelix's
