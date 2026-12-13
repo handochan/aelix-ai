@@ -473,8 +473,8 @@ ADR-0323). Windows is experimental ([Platform support](#platform-support)).
   ([#865](https://github.com/handochan/aelix-ai/issues/865)).
 - RPC `set_thinking_level` and an extension's `set_thinking_level` take any
   string as the level and hand it to the session (read from the code, not run).
-  Only the TUI's `/thinking <level>` checks it and refuses a string that names no
-  level. Send a level's name in lower case
+  The TUI's `/thinking <level>` refuses a string that names no level; these two
+  do not yet. Send a level's name in lower case
   ([#949](https://github.com/handochan/aelix-ai/issues/949)).
 
 #### Extension authors

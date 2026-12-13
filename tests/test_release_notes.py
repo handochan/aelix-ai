@@ -154,8 +154,8 @@ def test_the_0_1_1_section_fits_and_opens_with_its_known_limitations() -> None:
 def test_the_0_1_2_section_fits_and_opens_with_its_known_limitations() -> None:
     """0.1.2 carries #124, nine installer fixes, #945 to #947 with #400 and #582, and 99
     catalog rows. Measured with this module's functions on the release tree: the
-    section is 46,679 characters (46,760 bytes), under half of ``notes.LIMIT``, and the
-    body is 52,304 bytes with 60 generated PR lines and 83,846 with 400. So the body is
+    section is 46,828 characters (46,909 bytes), under half of ``notes.LIMIT``, and the
+    body is 52,453 bytes with 60 generated PR lines and 83,995 with 400. So the body is
     the section and the generated part byte for byte with 60 lines and with 400, Known
     limitations first, as RELEASING.md step 2 asks."""
 

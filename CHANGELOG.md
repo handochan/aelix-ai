@@ -60,10 +60,11 @@ more length, beside its standing limits (#6, #52, #110), and Windows stays
 experimental. The three that closed are #926, which the extensions group is named
 after, #464, and #582, which this release closes: its line is gone. Two issue lines
 are new, both filed on 2026-12-14 from this release's own reviews: #948, under
-everyday use, and #949, which is what #582 left, under scripts and RPC hosts. In that group the line on `uv tool upgrade aelix` no longer
-cites #464 as open: it says what the upgrade does over the layout #934 brought in,
-as measured for #464. One line there is new, what #936's naming leaves out (ADR-0321's
-note of 2026-12-02); the group's other lines are 0.1.1's. The last two groups are
+everyday use, and #949, which is what #582 left, under scripts and RPC hosts. In
+the extensions group (#926) the line on `uv tool upgrade aelix` no longer cites
+#464 as open: it says what the upgrade does over the layout #934 brought in, as
+measured for #464. One line of that group is new, what #936's naming leaves out
+(ADR-0321's note of 2026-12-02); its other lines are 0.1.1's. The last two groups are
 new in 0.1.2: what the install line's versions layout and its constraints still
 leave open (#934, #939 and #932: ADR-0322's Known limits and notes, ADR-0324's
 Known limits and Not measured), and what `aelix --update` and its dialog leave open
@@ -136,8 +137,9 @@ Known limits and Not measured), and what `aelix --update` and its dialog leave o
 - #865: a host cannot yet observe where an in-flight input came from, or when it
   was consumed or withdrawn.
 - #949: RPC `set_thinking_level` and an extension's `set_thinking_level` take any
-  string as the level and hand it to the session (read from the code, not run);
-  only the TUI's `/thinking <level>` checks it. Send a level's name in lower case.
+  string as the level and hand it to the session (read from the code, not run).
+  #582 made the TUI's `/thinking <level>` check it and left these two. Send a
+  level's name in lower case.
 
 **Extension authors**
 
@@ -333,8 +335,8 @@ Known limits and Not measured), and what `aelix --update` and its dialog leave o
   restart path ran with a stand-in upgrade command. Those updates are unpinned: the
   package manager picks the version, which aelix checks after the write.
   `UV_TOOL_DIR` in the environment decides which tool directory `uv tool upgrade`
-  writes, and another live session sharing that environment is not protected: only
-  this session is closed.
+  writes, and another live session running from the same in-place tool environment
+  is not protected: only this session is closed.
 - A background update that hangs runs until it ends: there is no time limit, as the
   install line itself has none, and none for a foreground installer.
 - A quit while the background update is still downloading leaves the downloaded
@@ -366,8 +368,9 @@ Known limits and Not measured), and what `aelix --update` and its dialog leave o
     Astra, Step 5, Ergo 1.0, Qwen4 35B, the Gemini Carbon, Neon and Hydrogen
     aliases and 13 `:tee` routes among them, 22 with thinking levels from
     OpenRouter's public list), 13 on Hugging Face's router (Qwen, LiquidAI,
-    Xiaomi MiMo V2.6, Ergo, Reka, inclusionAI and RadixArk rows), 5 on `nvidia` (Kimi K3.1 Pro, Mistral Large 4,
-    Inkling 2, Nemotron 3.5), which sends no effort, as its shipped rows do,
+    Xiaomi MiMo V2.6, Ergo, Reka, inclusionAI and RadixArk rows), 5 on `nvidia`
+    (Kimi K3.1 Pro, Mistral Large 4, Inkling 2, Nemotron 3.5), which sends no
+    effort, as its shipped rows do,
     and the rest on `opencode`, `opencode-go` and `together`.
   - 22 on an Anthropic endpoint: 17 on Vercel's gateway, as every Vercel row
     is, MiniMax M4 on `minimax` and `minimax-cn`, and MiMo V2.6 Pro UltraSpeed
@@ -387,8 +390,8 @@ Known limits and Not measured), and what `aelix --update` and its dialog leave o
   context limit). The review corrected 6 rows by hand, 5 of them new. None
   was measured against a provider:
   - MiniMax M4 on `minimax` and `minimax-cn` arrived with no thinking map, on
-    the budget path, offering `off` to `high`. It now thinks adaptively with MiniMax M3.1 Flash's levels:
-    `low` to `max`, no `off`. pi.dev's rows carry `forceAdaptiveThinking` and
+    the budget path, offering `off` to `high`. It now thinks adaptively with
+    MiniMax M3.1 Flash's levels: `low` to `max`, no `off`. pi.dev's rows carry `forceAdaptiveThinking` and
     that map, and models.dev lists effort `low` to `max` with no toggle.
     models.dev also says it takes no temperature; the adapter sends none on
     this row, because thinking is never disabled there.
@@ -479,8 +482,9 @@ Known limits and Not measured), and what `aelix --update` and its dialog leave o
 ### Changed
 
 - **The lock's filelock is 4.3.0 (Dependabot's #944).** 30 advisories of low and
-  medium severity were open against 4.2.1, the version `uv.lock` held; 4.3.0 is
-  the version they name as fixed. The lock is what a checkout and CI install. An
+  medium severity were open against 4.2.1, the version `uv.lock` held; 29 name
+  4.3.0 as the first fixed version and one names 4.2.12, so 4.3.0 is past all of
+  them. The SBOM names 4.3.0 too. The lock is what a checkout and CI install. An
   install from PyPI or by the install line resolves filelock itself, within
   aelix-agent-core's `filelock>=3.12,<5`, and was not held to 4.2.1. The 3
   advisories against cryptography 48.0.1 stay open (the dependencies group above).

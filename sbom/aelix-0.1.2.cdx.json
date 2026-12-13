@@ -264,7 +264,7 @@
     },
     {
       "bom-ref": "requirements-L47",
-      "description": "requirements line 47: filelock==4.2.1",
+      "description": "requirements line 47: filelock==4.3.0",
       "externalReferences": [
         {
           "comment": "implicit dist url",
@@ -273,9 +273,9 @@
         }
       ],
       "name": "filelock",
-      "purl": "pkg:pypi/filelock@4.2.1",
+      "purl": "pkg:pypi/filelock@4.3.0",
       "type": "library",
-      "version": "4.2.1",
+      "version": "4.3.0",
       "licenses": [
         {
           "license": {
@@ -1646,7 +1646,7 @@
     }
   ],
   "metadata": {
-    "timestamp": "2026-12-13T20:27:56+00:00",
+    "timestamp": "2026-12-13T21:49:14+00:00",
     "tools": {
       "components": [
         {
@@ -1764,7 +1764,7 @@
       ]
     }
   },
-  "serialNumber": "urn:uuid:9f42e8f6-3194-4126-b56a-054065bff1f1",
+  "serialNumber": "urn:uuid:ec4ae1f4-79f2-40bb-b520-1cc027917feb",
   "version": 1,
   "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
   "bomFormat": "CycloneDX",
