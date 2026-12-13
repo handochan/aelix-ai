@@ -1360,10 +1360,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/aelix-ai@0.1.1",
+      "bom-ref": "pkg:pypi/aelix-ai@0.1.2",
       "name": "aelix-ai",
-      "version": "0.1.1",
-      "purl": "pkg:pypi/aelix-ai@0.1.1",
+      "version": "0.1.2",
+      "purl": "pkg:pypi/aelix-ai@0.1.2",
       "licenses": [
         {
           "license": {
@@ -1374,10 +1374,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/aelix-agent-core@0.1.1",
+      "bom-ref": "pkg:pypi/aelix-agent-core@0.1.2",
       "name": "aelix-agent-core",
-      "version": "0.1.1",
-      "purl": "pkg:pypi/aelix-agent-core@0.1.1",
+      "version": "0.1.2",
+      "purl": "pkg:pypi/aelix-agent-core@0.1.2",
       "licenses": [
         {
           "license": {
@@ -1388,10 +1388,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/aelix-coding-agent@0.1.1",
+      "bom-ref": "pkg:pypi/aelix-coding-agent@0.1.2",
       "name": "aelix-coding-agent",
-      "version": "0.1.1",
-      "purl": "pkg:pypi/aelix-coding-agent@0.1.1",
+      "version": "0.1.2",
+      "purl": "pkg:pypi/aelix-coding-agent@0.1.2",
       "licenses": [
         {
           "license": {
@@ -1402,10 +1402,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:pypi/aelix-server@0.1.1",
+      "bom-ref": "pkg:pypi/aelix-server@0.1.2",
       "name": "aelix-server",
-      "version": "0.1.1",
-      "purl": "pkg:pypi/aelix-server@0.1.1",
+      "version": "0.1.2",
+      "purl": "pkg:pypi/aelix-server@0.1.2",
       "licenses": [
         {
           "license": {
@@ -1646,7 +1646,7 @@
     }
   ],
   "metadata": {
-    "timestamp": "2026-11-26T13:40:12+00:00",
+    "timestamp": "2026-12-13T20:27:56+00:00",
     "tools": {
       "components": [
         {
@@ -1696,7 +1696,7 @@
           ],
           "name": "cyclonedx-py",
           "type": "application",
-          "version": "9.0.0"
+          "version": "9.0.2"
         },
         {
           "description": "Python library for CycloneDX",
@@ -1745,16 +1745,16 @@
           ],
           "name": "cyclonedx-python-lib",
           "type": "library",
-          "version": "11.13.0"
+          "version": "11.14.0"
         }
       ]
     },
     "component": {
       "type": "application",
-      "bom-ref": "pkg:pypi/aelix@0.1.1",
+      "bom-ref": "pkg:pypi/aelix@0.1.2",
       "name": "aelix",
-      "version": "0.1.1",
-      "purl": "pkg:pypi/aelix@0.1.1",
+      "version": "0.1.2",
+      "purl": "pkg:pypi/aelix@0.1.2",
       "licenses": [
         {
           "license": {
@@ -1764,7 +1764,7 @@
       ]
     }
   },
-  "serialNumber": "urn:uuid:92b45249-7e5d-4a64-8081-ff0370089f03",
+  "serialNumber": "urn:uuid:9f42e8f6-3194-4126-b56a-054065bff1f1",
   "version": 1,
   "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
   "bomFormat": "CycloneDX",

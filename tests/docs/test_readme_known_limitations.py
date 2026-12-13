@@ -199,7 +199,7 @@ def test_the_limitation_count_matches_the_bullets(name: str) -> None:
     assert len(bullets) == 6, [b[:40] for b in bullets]
 
 
-# === the issues still open in 0.1.0 (#385) and 0.1.1 ======================
+# === the issues still open in 0.1.0 (#385), 0.1.1 and 0.1.2 ================
 
 #: The open issues the READMEs listed under their "Also open in 0.1.0" subsection:
 #: 26 from the 0.1.0 blocker check of 2026-11-25, and the 9 open issues that #385
@@ -217,9 +217,21 @@ _OPEN_IN_0_1_0 = frozenset(
 #: view`` on 2026-11-26, so the READMEs' subsection, now "Also open in 0.1.1", lists the
 #: same set, and 0.1.1's CHANGELOG block carries 0.1.0's lines for them unchanged.
 _OPEN_IN_0_1_1 = _OPEN_IN_0_1_0
+#: 0.1.2 (#124, the installer fixes, #945 to #947, #400, #582 and 99 catalog rows).
+#: Of the 41 issues 0.1.1's block named, 38 were read open with ``gh issue view`` on
+#: 2026-12-14. Two of the closed ones are #926, after which the extensions group is
+#: named, and #464, which only that group cited; neither is in the set above. The third
+#: is #582, which 0.1.2 itself closes: it leaves the set. Two issues filed that day
+#: from the release's own reviews join it: #948 (a streamed table row taller than the
+#: live window) and #949 (what #582 left: RPC and an extension's
+#: ``set_thinking_level``). So the READMEs' subsection, now "Also open in 0.1.2", lists
+#: this set, and 0.1.2's block carries 0.1.1's lines for every issue in both.
+_CLOSED_BY_0_1_2 = frozenset({582})
+_NEW_IN_0_1_2 = frozenset({948, 949})
+_OPEN_IN_0_1_2 = (_OPEN_IN_0_1_1 - _CLOSED_BY_0_1_2) | _NEW_IN_0_1_2
 _ALSO_OPEN = {
-    "README.md": ("## Known limitations\n", "### Also open in 0.1.1\n", "#### Windows (experimental)"),
-    "README.ko.md": ("## 알려진 한계\n", "### 0.1.1에서 열려 있는 것들\n", "#### Windows (실험적)"),
+    "README.md": ("## Known limitations\n", "### Also open in 0.1.2\n", "#### Windows (experimental)"),
+    "README.ko.md": ("## 알려진 한계\n", "### 0.1.2에서 열려 있는 것들\n", "#### Windows (실험적)"),
 }
 
 
@@ -228,7 +240,7 @@ def _issue_links(text: str) -> set[int]:
 
 
 @pytest.mark.parametrize("name", READMES)
-def test_the_readme_lists_every_issue_still_open_in_0_1_1(name: str) -> None:
+def test_the_readme_lists_every_issue_still_open_in_0_1_2(name: str) -> None:
     """#385: a known limit a reader cannot see is one they meet unwarned. Each
     line names its issue; the Windows lines sit under a heading that says
     Windows is experimental."""
@@ -236,7 +248,7 @@ def test_the_readme_lists_every_issue_still_open_in_0_1_1(name: str) -> None:
     heading, subsection, windows = _ALSO_OPEN[name]
     section = _read(name).split(heading, 1)[1].split("\n## ", 1)[0]
     also = section.split(subsection, 1)[1]
-    assert _issue_links(also) == _OPEN_IN_0_1_1
+    assert _issue_links(also) == _OPEN_IN_0_1_2
     assert windows in also
     assert 138 in _issue_links(section.split(subsection, 1)[0])
 
@@ -276,7 +288,9 @@ def test_the_0_1_1_section_carries_the_0_1_0_lines_and_adds_926_s_limits() -> No
     """0.1.1's block opens its section too, so the Release page shows it whole. It
     lists the README's issues, #138 included, with 0.1.0's lines byte for byte (none
     of those issues closed before 0.1.1), and then a group for what re-running the
-    install line and ``aelix extension restore`` still leave out."""
+    install line and ``aelix extension restore`` still leave out. This is the
+    released 0.1.1 section; the READMEs now point at 0.1.2's, which has its own row
+    below."""
 
     text = _read("CHANGELOG.md")
     old = _known_limitations_block(text, "0.1.0")
@@ -292,8 +306,87 @@ def test_the_0_1_1_section_carries_the_0_1_0_lines_and_adds_926_s_limits() -> No
     group = new.split(_GROUP_926, 1)[1]
     assert "uv tool upgrade aelix" in group and "(#464)" in group
     assert "Windows\n  PowerShell 5.1 was not run" in group
+
+
+def _issue_bullets(groups: str) -> dict[int, str]:
+    """``{issue: its "- #n: …" item with its wrapped lines}``, in the text's order."""
+
+    bullets: dict[int, str] = {}
+    for item in re.split(r"\n(?=- #\d+:)", "\n" + groups):
+        match = re.match(r"- #(\d+):", item)
+        if match is not None:
+            # An item ends at the blank line before the next group's heading.
+            bullets[int(match.group(1))] = item.split("\n\n", 1)[0].rstrip("\n")
+    return bullets
+
+
+def _group_bullets(block: str, heading: str) -> list[str]:
+    """The ``- `` items of one bold-headed group, each with its wrapped lines."""
+
+    group = block.split(heading, 1)[1].split("\n**", 1)[0].strip("\n")
+    return ["- " + item for item in ("\n" + group).split("\n- ")[1:]]
+
+
+#: The groups 0.1.2's block adds after the #926 group.
+_GROUP_INSTALL_LINE = (
+    "**The install line's versions layout and constraints (#934, ADR-0322; #932, ADR-0324)**\n"
+)
+_GROUP_UPDATE = "**`aelix --update` and the launch dialog (#124, ADR-0323)**\n"
+
+
+def test_the_0_1_2_section_carries_the_0_1_1_lines_and_adds_its_own_limits() -> None:
+    """0.1.2's block opens its section. Its issue lines are 0.1.1's byte for byte for
+    every issue open in both, in 0.1.1's order; #582's line is gone, because 0.1.2
+    closes it, and #948's and #949's are new. The #926 group keeps 0.1.1's lines but
+    one: the line on ``uv tool upgrade aelix`` cited #464, which closed on 2026-12-02,
+    and now says what the upgrade does over the versions layout #934 brought in
+    (ADR-0322's note of that day); #936's line is added. Then come a group for the
+    install line's versions layout and constraints (ADR-0322, ADR-0324) and one for
+    ``aelix --update`` and its dialog (ADR-0323), and both READMEs point at the
+    section."""
+
+    text = _read("CHANGELOG.md")
+    old = _known_limitations_block(text, "0.1.1")
+    new = _known_limitations_block(text, "0.1.2")
+    listed = [int(n) for n in re.findall(r"^- #(\d+):", new, re.MULTILINE)]
+    assert len(listed) == len(set(listed))
+    assert set(listed) == _OPEN_IN_0_1_2 | {138}
+    was = _issue_bullets(old[old.index("**In everyday use**") : old.index(_GROUP_926)])
+    now = _issue_bullets(new[new.index("**In everyday use**") : new.index(_GROUP_926)])
+    assert set(was) == _OPEN_IN_0_1_1 | {138} and set(now) == _OPEN_IN_0_1_2 | {138}
+    assert set(was) - set(now) == _CLOSED_BY_0_1_2 and set(now) - set(was) == _NEW_IN_0_1_2
+    both = [issue for issue in was if issue in now]
+    assert both == [issue for issue in now if issue in was], "0.1.1's order is kept"
+    for issue in both:
+        assert now[issue] == was[issue], f"#{issue}'s line must be 0.1.1's, byte for byte"
+    headings = ("**In everyday use**", "**Scripts and RPC hosts**", "**Extension authors**")
+    for heading in (*headings, "**Windows (experimental)**"):
+        assert new.count(heading + "\n") == 1, heading
+    # Where the new lines sit: #948 is met in everyday use, #949 by a host or an extension.
+    assert new.index(headings[0]) < new.index("- #948:") < new.index(headings[1])
+    assert new.index(headings[1]) < new.index("- #949:") < new.index(headings[2])
+    assert new.count(_GROUP_926) == 1
+
+    before = _group_bullets(old, _GROUP_926)
+    after = _group_bullets(new, _GROUP_926)
+    upgrade = [b for b in before if b.startswith("- `uv tool upgrade aelix`")]
+    assert len(upgrade) == 1 and "(#464)" in upgrade[0]
+    assert [b for b in before if b not in upgrade] == [b for b in after if b in before], (
+        "every other 0.1.1 line of the group is carried, in its order"
+    )
+    rewritten = [b for b in after if b.startswith("- `uv tool upgrade aelix`")]
+    assert len(rewritten) == 1 and rewritten[0] not in before
+    assert "(#464)" not in rewritten[0], "#464 is closed; the line must not cite it as open"
+    assert "on the versions layout since #934 too" in rewritten[0]
+    assert "ADR-0322's note of 2026-12-02" in rewritten[0]
+    added = [b for b in after if b not in before and b not in rewritten]
+    assert len(added) == 1 and "(#936, ADR-0321's note of 2026-12-02)" in added[0]
+
+    assert new.count(_GROUP_INSTALL_LINE) == 1 and new.count(_GROUP_UPDATE) == 1
+    assert new.index(_GROUP_926) < new.index(_GROUP_INSTALL_LINE) < new.index(_GROUP_UPDATE)
+    assert _group_bullets(new, _GROUP_INSTALL_LINE) and _group_bullets(new, _GROUP_UPDATE)
     for name in READMES:
-        assert "`[0.1.1]`" in _read(name), f"{name} does not point at the 0.1.1 section"
+        assert "`[0.1.2]`" in _read(name), f"{name} does not point at the 0.1.2 section"
 
 
 #: Sentences the 0.1.0 lists carried before its verify, each wider than its issue's
