@@ -430,7 +430,7 @@ def test_every_bedrock_eu_profile_is_served_from_an_eu_region() -> None:
 
 @pytest.mark.parametrize("provider", ["minimax", "minimax-cn"])
 @pytest.mark.parametrize("model_id", ["MiniMax-M3.1-Flash", "MiniMax-M4"])
-def test_minimax_m3_1_flash_is_adaptive_where_its_predecessors_are_not(
+def test_minimax_m3_1_flash_and_m4_are_adaptive_where_their_predecessors_are_not(
     provider: str, model_id: str
 ) -> None:
     """Review round 1. Without the flag it was sent ``thinking: disabled`` with

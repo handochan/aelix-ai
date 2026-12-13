@@ -226,5 +226,7 @@ overwriting them.
 
 `test_every_deepseek_v4_completions_row_follows_pis_rule` keeps its exact checks. It names those
 three rows as derived-map rows, which must offer `high`, and counts the 27 the rule covers (23 +
-4). `test_pis_max_rules_hold_on_every_row_they_cover` is unchanged. ADR-0264 §10 (2026-10-27)
+4). (Since the 0.1.2 fold-back of 2026-12-13 the test names four such rows, OpenRouter's
+`deepseek/deepseek-v4.1-flash-1017:tee` among them, and counts 28.)
+`test_pis_max_rules_hold_on_every_row_they_cover` is unchanged. ADR-0264 §10 (2026-10-27)
 lists the fold-back's other corrections.
