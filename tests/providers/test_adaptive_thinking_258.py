@@ -103,7 +103,8 @@ def test_the_catalog_flag_decides_in_both_directions() -> None:
     fold-back of 2026-10-27 (the Claude 5.5 rows on ``anthropic``, its
     mirrors and ``github-copilot``, and the two MiniMax M3.1 Flash rows), 24
     since the fold-back of 2026-11-25 (Claude Fable 5.2 on ``anthropic`` and
-    ``opencode``), and none carries it as ``false``. The two synthetic rows below pin both
+    ``opencode``), 26 since the fold-back of 2026-12-13 (MiniMax M4 on
+    ``minimax`` and ``minimax-cn``), and none carries it as ``false``. The two synthetic rows below pin both
     answers, so a catalog refresh can move a row either way without touching
     this package.
     """
@@ -113,7 +114,7 @@ def test_the_catalog_flag_decides_in_both_directions() -> None:
         for model in _anthropic_messages_rows()
         if (model.compat or {}).get("forceAdaptiveThinking")
     ]
-    assert len(flagged) == 24
+    assert len(flagged) == 26
     assert {model.provider for model in flagged} == {
         "anthropic",
         "cloudflare-ai-gateway",
@@ -197,9 +198,10 @@ def test_the_fix_only_adds_rows() -> None:
     strictly bigger — 37 adaptive rows against 15, the 22 added being the
     4.8 / 5-family rows across ``anthropic`` and its three mirrors (counted
     2026-09-09); 53 since the #172 fold-back of 2026-10-27, 58 since the one
-    of 2026-11-25 (the five Claude Fable 5.2 rows). Every adaptive row
+    of 2026-11-25 (the five Claude Fable 5.2 rows), 60 since the one of
+    2026-12-13 (the two MiniMax M4 rows). Every adaptive row
     the family fallback answers is a Claude id; the two MiniMax M3.1 Flash rows
-    are adaptive by the catalog's flag alone.
+    and the two MiniMax M4 rows are adaptive by the catalog's flag alone.
     """
 
     rows = _anthropic_messages_rows()
@@ -209,7 +211,7 @@ def test_the_fix_only_adds_rows() -> None:
     for model in old:
         assert supports_adaptive_thinking(model) is True, model.id
     assert len(old) == 15
-    assert len(new) == 58
+    assert len(new) == 60
     for model in new:
         flagged = (model.compat or {}).get("forceAdaptiveThinking") is True
         assert "claude" in (model.id or "") or flagged, model.id
