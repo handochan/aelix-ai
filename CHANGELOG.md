@@ -208,8 +208,9 @@ Known limits and Not measured), and what `aelix --update` and its dialog leave o
   line's download directory, which the line deleted (`Failed to read --find-links
   directory`, with `--reinstall` too), and `uv tool upgrade --all` passes over aelix
   (uv 0.11.19 and 0.13.12 on macOS with no session open, measured for #464, now
-  closed: ADR-0322's note of 2026-12-02). The extensions stay because nothing
-  changes. Re-run the install line instead, or `aelix --update`, which runs it for
+  closed: ADR-0322's note of 2026-12-02). uv 0.13.15 exits 2 there, with the same
+  message and nothing changed (Linux docker, this release's upgrade check). The
+  extensions stay because nothing changes. Re-run the install line instead, or `aelix --update`, which runs it for
   such an install (ADR-0323). Do not make that directory again: with it there, uv
   0.11.19's `uv tool upgrade aelix` changed the current version's environment in
   place and removed an extension from it, and `--reinstall` reinstalled into it in

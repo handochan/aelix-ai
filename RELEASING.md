@@ -336,13 +336,57 @@ from an install made by the line before #934 with a session open, on Windows (bo
 shells), ubuntu and macOS. The 0.1.0 results below predate it: their install-line
 routes rebuilt one tool environment in place.
 
+**0.1.1 → 0.1.2 (2026-12-14).** The check was repeated from the published v0.1.1
+(installed from its Release by its own install.sh) to the 0.1.2 candidate `7be5f9ad`,
+up, down and up again, on macOS (uv 0.11.19) and in Linux docker (Ubuntu 24.04, uv
+0.13.15 bootstrapped by the line), with the 0.1.1 run's harness adapted to the
+versions layout, a scratch `HOME`, `XDG_DATA_HOME`, `UV_TOOL_DIR`, `UV_TOOL_BIN_DIR`,
+`UV_CACHE_DIR` and `TMPDIR`, and a stub model on 127.0.0.1. macOS passed 359 of 359
+checks and Linux 358 of 359; the one failure is the exit status in the third item
+below. The candidate was built from `git archive 7be5f9ad`; the commit tagged after it
+changed only the CHANGELOG, the READMEs, the SBOM and tests. Windows was not run
+through this harness: ci.yml's install.ps1 e2e jobs and release.yml's Windows smoke leg
+are what ran there.
+
+- A v0.1.1 TUI held open across the candidate's install line kept running from
+  v0.1.1's directory and answered a turn after the switch; the line said `1 open aelix
+  process(es) keep running 0.1.1 until you restart them`. The next install, after that
+  TUI quit, replaced the directory with the versions layout's link.
+- v0.1.1's plain, delegated and continued sessions continue on 0.1.2, and 0.1.2's
+  sessions, child files, job records and its quit and kill jobs continue on v0.1.1,
+  with no message off the chain. After the downgrade the nine configuration files
+  under the agent directory are byte-identical to what 0.1.2 left, and each of the 14
+  session files still starts with 0.1.2's bytes.
+- `uv tool upgrade aelix` over an install-line install fails on the line's deleted
+  `--find-links` directory and changes nothing, on v0.1.1's own install and on the
+  versions layout alike. It exits 1 with uv 0.11.19 (macOS) and 2 with uv 0.13.15
+  (Linux). Over a PyPI install of 0.1.1, with 0.1.2 offered through `UV_FIND_LINKS`,
+  it installs 0.1.2 on the same interpreter.
+- Git and wheel extensions installed with v0.1.1's `aelix extension install` are
+  carried by the line to 0.1.2 and back, are named in each receipt's requirements
+  and bind each way.
+
+What v0.1.1 does with what only 0.1.2 writes:
+
+| 0.1.2 wrote | v0.1.1 |
+| --- | --- |
+| `delegation.maxPerPrompt`, `delegation.maxPerSession` and `backgroundJobs.limits.agents` in settings.json | Starts with them present and leaves the file byte-identical. Its settings writer keeps them with their values when it writes `defaultThinkingLevel`, and so does its `/settings` Background jobs row. 0.1.2 reads them back afterwards. |
+| `delegation.maxPerPrompt: 1` | Does not apply it: a prompt that makes two `agent` calls runs both children. 0.1.2 refuses the second and names the `/settings` row and the key. |
+| A profile with an unquoted `thinking: off` (#400) | `--agent <it>` exits 1 with `unknown agent profile`, no cause on stderr, and makes no request. A turn that does not name the profile runs. |
+| `aelix --update` (0.1.2's flag) | Has no such flag: with stdin closed it exits 0, prints nothing and writes a session file with no message. In a terminal: not measured. |
+
+On 0.1.2, `aelix --update` against a feed naming 0.1.2 prints `aelix 0.1.2 is up to
+date (the newest release is 0.1.2).`, exits 0 and writes only `update_check.json`
+(the feed read was patched in-process; an update to a newer release was not run). The
+results below are #383's for 0.1.0 and stay as the record of that run.
+
 **Upgrade, 0.1.0b2 → 0.1.0.**
 
 | Route | Result |
 | --- | --- |
 | Re-run the install line | Works (B, E). beta.2's sessions continue with every message on the chain (B1, B2); its `auth.json` gives the key and its `trust.json` still applies the project settings (B1); `/resume`, `/stats` and `/cost` open on its sessions (B3). |
 | `uv tool upgrade aelix` over a PyPI install made with the old installer's interpreter range (`uv tool install --force --python '>=3.11,<3.14' 'aelix[tui]'`, U3) | Works (U4): every distribution reports 0.1.0, the tool environment keeps its interpreter (3.13.13 on macOS, 3.12.3 on Linux), the sessions continue. 0.1.0 was offered through `UV_FIND_LINKS` beside PyPI, not from PyPI. |
-| `uv tool upgrade aelix` over an install-line install | Exits 1 on both legs in runs 3 and 4 (U2): the receipt names install.sh's `--find-links` temporary directory, which install.sh deleted, and pins `==0.1.0b2` (U1). Nothing changes: the tool stays on 0.1.0b2 and `aelix -c` still works. Re-run the line instead (#464 item 2). On the layout since #934, over a v0.1.1 install with an extension, it exits 1 the same way with uv 0.11.19 and 0.13.12 and changes nothing, `--all` passes over aelix (macOS, 2026-12-02; ADR-0322's note of that day on `uv tool upgrade`). |
+| `uv tool upgrade aelix` over an install-line install | Exits 1 on both legs in runs 3 and 4 (U2): the receipt names install.sh's `--find-links` temporary directory, which install.sh deleted, and pins `==0.1.0b2` (U1). Nothing changes: the tool stays on 0.1.0b2 and `aelix -c` still works. Re-run the line instead (#464 item 2). On the layout since #934, over a v0.1.1 install with an extension, it exits 1 the same way with uv 0.11.19 and 0.13.12 and changes nothing, `--all` passes over aelix (macOS, 2026-12-02; ADR-0322's note of that day on `uv tool upgrade`). With uv 0.13.15 it exits 2, the same message, nothing changed (Linux docker, 2026-12-14). |
 
 After the upgrade, background jobs are on: beta.2's `settings.json` has no
 `backgroundJobs`, and 0.1.0 offers `job`, `job_stop` and `run_in_background`
