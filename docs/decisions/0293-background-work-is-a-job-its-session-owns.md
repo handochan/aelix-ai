@@ -1,6 +1,6 @@
 # 0293. Background work is a job its session owns: product-core runs it, the kernel delivers its notice once, clients render it
 
-Status: Accepted (2026-11-08, #722). Amended 2026-11-12 (#769, #749, #770): ended jobs past a
+Status: Accepted (2026-11-08, #722). Noted 2026-12-14 (#947, ADR-0325): `backgroundJobs.limits.<key>` has a setter and `limits.agents` a `/settings` row; see the note of that date. Amended 2026-11-12 (#769, #749, #770): ended jobs past a
 per-session bound are kept only as their records read; `JobSnapshot.processes_gone`; see the note
 of that date. Amended 2026-11-12 (#778): `backgroundJobs.enabled: false` in the global settings
 turns §12's gate off for a launch; see the note at the end. Noted 2026-11-17 (#776, ADR-0299):
@@ -1169,3 +1169,12 @@ follows from the code and has no test of its own. The whole test module is skipp
 stub children's pipes, as in `tests/agents_ext/test_detach_611.py`), so none of these tests runs
 on Windows; `decode`, `recover`, `keep_read_back` and `job_for` have no platform branch, but the
 spawn and cleanup code the two real-child tests also drive does.
+
+## Note (2026-12-14, #947, ADR-0325)
+
+`SettingsManager.set_background_jobs_limit(key, value)` writes
+`backgroundJobs.limits.<key>` to the global file (`None` removes the key); the
+range stays the admission's. The agents extension offers `limits.agents` as the
+`Agents at once` row in `/settings` on a build that registered the `agent` kind.
+Nothing in §admission changes: the bound is still read at each reservation. A
+parallel delegation now reserves `min(tasks, free)` slots (ADR-0325 D7).

@@ -80,3 +80,51 @@ async def test_settings_preserves_displayed_intent_after_an_external_change(init
         assert await _quit_within(task) == 0
     # Selecting the displayed ON row means OFF, even if someone already set OFF.
     assert writes == [not initial] and state["enabled"] is not initial
+
+
+async def test_a_number_row_takes_the_typed_number_through_the_real_modal():
+    """#947 (ADR-0325): the menu's input dialog reaches an ``int`` row's owner.
+
+    The row is chosen by its label, the dialog takes the digits, and the owner
+    is given the number brought into the row's range.
+    """
+
+    state = {"n": 4}
+    writes = []
+
+    async def write(value):
+        writes.append(value)
+        state["n"] = value
+
+    extension = Extension(name="example")
+    api = ExtensionAPI(extension, _ExtensionRuntime())
+    api.register_setting(
+        "width",
+        label="Widgets",
+        kind="int",
+        minimum=1,
+        maximum=16,
+        get_value=lambda: state["n"],
+        set_value=write,
+    )
+    harness = FakeHarness()
+    harness.extension_runner = ExtensionRunner(extensions=[extension])
+    async with _harness_chrome(harness=harness) as (runtime, chrome, pipe):
+        task = _launch(runtime, chrome, settings_manager=SettingsManager.in_memory({}))
+        await _wait(lambda: chrome.app.is_running)
+        for typed, stored in (("9", 9), ("250", 16)):
+            pipe.send_text("/settings\n")
+            await _wait(lambda: chrome.is_modal_open())
+            menu = chrome._modal
+            pipe.send_text("Widgets\n")
+            # The menu gives way to the input dialog for the number.
+            await _wait(lambda prior=menu: chrome._modal is not None and chrome._modal is not prior)
+            pipe.send_text(f"{typed}\n")
+            await _wait(
+                lambda expected=stored: state["n"] == expected,
+                what="the setting owner to take the number",
+            )
+            await _esc_until_settings_closed(chrome, pipe)
+        pipe.send_text("/quit\n")
+        assert await _quit_within(task) == 0
+    assert writes == [9, 16]

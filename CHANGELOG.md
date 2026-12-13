@@ -57,9 +57,79 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
   restart). On Windows "Later" and exit 0 for an install from before #934 mean the
   new version starts once every session of the old one has ended. Windows was not
   run.
+- **The delegation limits are settings, with rows in `/settings` (#947, ADR-0325).**
+  How many agents the model may start for one of your prompts was the fixed number
+  12, a session had no bound, and how many run at once (`backgroundJobs.limits.agents`)
+  could be changed only by editing the file. Your global settings now take
+  `delegation.maxPerPrompt` (1 to 100, default 12) and `delegation.maxPerSession`
+  (1 to 1000; off by default), and `/settings` has `Agents per prompt`, `Agents per
+  session` (0 = no limit) and, while background jobs are on, `Agents at once` (1 to
+  16). A change of the first two in `/settings` applies from your next prompt, and a
+  prompt that is running keeps the limits it started with; a change made in the file
+  applies the next time aelix starts, so that nothing written during a turn lifts
+  that turn's bound. A repository's `.aelix/settings.json` cannot set them. A refusal
+  of either bound names the limit, its row and its key. One parallel call now runs
+  as many of its tasks at once as `Agents at once` leaves free: four at the default,
+  as before, and eight with it at 8. A background start whose call is cancelled while
+  it starts is now counted (it was not, on the per-prompt bound either). A delegated
+  agent still cannot delegate, and one call still carries at most 8 tasks.
+- **An extension's row in `/settings` can be a whole number (#947, ADR-0325).**
+  `register_setting(..., kind="int", minimum=..., maximum=...)` adds a row that asks
+  for a number; the setter is given it brought into the range. A boolean
+  registration is unchanged.
+- **`/agents default`, and a picker under `/agents use` (#945).** After `/agents use
+  <name>` nothing on screen said how to drop the profile again: the spelling was
+  `/agents use --none`, shown only in an error's usage line. `/agents default` does
+  it (`use --none` and `use --default` too), the line after a switch names it,
+  `/help` lists it, and `/agents use` with no name opens a picker whose first row is
+  "default (no agent profile)", with `✱` on the listed profile in force and the
+  identity in force in its title. The default is no profile: a session launched with
+  `--agent x` does not go back to x. `/agents use default` still names a profile, and
+  its refusal is followed by the way back.
 
 ### Fixed
 
+- **A markdown table in an answer no longer cuts a long word to `…` (#946).** A
+  cell wrapped at spaces, and a word wider than its column (a path, a URL, an
+  identifier, Korean written with no spaces) was cut to the column and ended in
+  `…`; the rest was in the session and nowhere on screen. Such a word now continues
+  on the next row of its cell. Where the terminal leaves the columns under 2 cells
+  each, the table is written one row to a line instead, its cells separated by
+  ` | ` (pi falls back to the table's markdown source in the same place). Which of
+  the two a table gets depends on its column count and the width only, so it does not
+  change while an answer streams; the cost is that a table whose cells are short
+  enough to fit is still written as lines wherever its columns average under 2 cells
+  (20 one-character columns under 80 cells wide, 9 under 36, 4 short ones under 16).
+  Measured through the renderer on seven tables at the top level of an answer, at
+  every width from 2 to 160 cells, with rich 14.3.4 and `TERM` set to a terminal: no
+  character of the source missing, no `…` added, no row wider than the width; and a
+  20-column table streamed at 60 cells reaches the scrollback equal to one render of
+  it (`tests/tui/test_markdown_table_fold_946.py`). Not covered: a table inside a
+  list item or a block quote where the nesting leaves it under two cells; `<br>` in
+  a cell, which rich drops in every paragraph; and what the stream commits before a
+  row is complete (#948). While an answer streams, a row taller than the 12-line live
+  window has its first lines committed before its later cells arrive, and those cells
+  do not reach the screen until the session is drawn again (`/resume`): a cell of 700
+  unbroken characters at 80 columns does it now, where it was cut to one line before,
+  and a cell of 100 words did it before and still does; a streamed table's column
+  widths also still move when a wider row arrives after earlier rows were committed.
+  The value columns of the tables commands print fold too: `/session`'s
+  path at 50 columns, `/agents show`'s file and model, `/agents list`'s model, tools
+  and description, and `/mcp list`'s endpoint. `/agents list`'s NAME, SCOPE and ON
+  columns and `/mcp list`'s server name stay on one row and can still be cut. A
+  setting's description under `/settings` wraps instead of ending at the terminal's
+  edge.
+- **`/thinking <level>` refuses a string that names no level (#582).** `/thinking
+  HIGH` or a typo was recorded in the session as typed and the request went out at
+  the model's first level, usually `off`, under a green `thinking → …` line. The
+  level is now lower-cased, and an unknown one is answered `Unknown thinking level
+  "…". Available levels: …` with nothing changed, as pi does. A real level the model
+  does not offer is still set and shown with the tier it is served at. This is the
+  TUI command; RPC `set_thinking_level` and an extension's call still take any
+  string (#949).
+- **`thinking: off` in an agent profile loads without quotes (#400).** YAML reads an
+  unquoted `off` as false, and the profile was refused with `thinking must be one
+  of … (got False)`.
 - **A pre-release of aelix installs, and the line goes back to one, with a uv from
   0.5.6 to before 0.12 (#932, ADR-0324).** uv 0.11.19 takes a pre-release only for
   a requirement that names one, and since 0.1.0 is on PyPI the siblings that

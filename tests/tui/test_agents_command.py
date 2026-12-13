@@ -786,7 +786,8 @@ async def test_agents_use_without_a_name_does_not_clear(bench: _Bench) -> None:
     """A bare ``/agents use`` asks for a name rather than clearing the identity.
 
     Clearing is a real change to what the agent is; it has to be asked for by
-    name (``--none``), not fall out of a typo.
+    name (``/agents default``, #945; ``--none`` before it), not fall out of a
+    typo. This context wires no picker, so the line names both forms.
     """
 
     _write_profile(
@@ -798,7 +799,7 @@ async def test_agents_use_without_a_name_does_not_clear(bench: _Bench) -> None:
     await bench.run("/agents use scout")
 
     out = await bench.run("/agents use")
-    assert "--none" in out
+    assert "/agents default" in out and "needs a profile name" in out
     assert bench.service.active is not None
     assert "You are SCOUT." in bench.harness.state.system_prompt
 

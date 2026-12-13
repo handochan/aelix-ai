@@ -254,4 +254,32 @@ def cells_by_cluster(text: str) -> int:
     return sum(cluster_cells(c) for c in clusters[:-1]) + cluster_cells(clusters[-1], ends_row=True)
 
 
-__all__ = ["cells_at_most", "cells_by_cluster", "cluster_cells", "graphemes", "terminal_columns"]
+def wrap_cells(text: str, cells: int) -> list[str]:
+    """*text* as rows of at most *cells* terminal cells, none of it cut.
+
+    For a line under a picker (a setting's help, a profile's description): the
+    picker draws a detail row as it is given and clips it at the terminal's
+    edge, so a sentence longer than the terminal lost its end (#946). Wraps at
+    spaces and folds a word wider than a row, counting a wide character as the
+    two cells it takes (``textwrap`` counts it as one).
+    """
+
+    from rich.console import Console  # local: this module stays import-light
+    from rich.text import Text
+
+    flat = " ".join(text.split())
+    if not flat:
+        return []
+    width = max(2, cells)
+    console = Console(width=width, legacy_windows=False)
+    return [line.plain.rstrip() for line in Text(flat).wrap(console, width, overflow="fold")]
+
+
+__all__ = [
+    "cells_at_most",
+    "cells_by_cluster",
+    "cluster_cells",
+    "graphemes",
+    "terminal_columns",
+    "wrap_cells",
+]

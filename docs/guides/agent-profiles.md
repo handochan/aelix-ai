@@ -116,7 +116,7 @@ Three keys sound alike and are different:
 - `agents` (this one) turns single profiles on and off;
 - `features.agents` turns delegation itself on or off, from your global file only
   ([Enabling delegation](#enabling-delegation));
-- `backgroundJobs.limits.agents` is a count of background jobs.
+- `backgroundJobs.limits.agents` is how many agents run at once.
 
 **Scope and trust are the skills' rules.** A profile's value is the project
 file's if it says anything about it, else the global file's, else on. A trusted
@@ -344,7 +344,7 @@ same as the `--tools ''` command-line form, which inverts to *every* tool.
 **`tools:` and `builtin_tools: false` are locks**, like the `--tools` and
 `--no-builtin-tools` flags they become: no extension and no `/reload` can turn
 on a tool they leave out, and `/tool` shows those rows locked as `profile` until
-`/agents use --none`. A delegated agent also gets its parent's
+`/agents default`. A delegated agent also gets its parent's
 `--exclude-tools`, as typed, and every tool the parent's `defaultTools` keeps
 off; `/agents show` lists them among the flags ([tools](tools.md)).
 
@@ -752,7 +752,7 @@ A `default` parent's TUI child asks about changes its gate still needs approved 
 (owner, 2026-11-18: "전부 열기 (권장)"; ADR-0307 D7; ACP:
 [background-jobs.md](background-jobs.md#over-rpc-and-acp)).
 Where the bound is reached, a call is refused before its dialog, and the refusal
-names the setting.
+names the setting. More: [limits](background-jobs.md#delegation-limits).
 
 ### If aelix is killed while an agent runs
 
@@ -797,7 +797,7 @@ job is text.
 - `--agent <name>` — launch as that identity yourself, which is the fastest way
   to find out whether the prompt and tool set do what you intended.
 - `/agents use <name>` — switch the running session to that identity without
-  restarting (`/agents use --none` drops it). A profile whose `model:` or
+  restarting (`/agents default` drops it). A profile whose `model:` or
   `provider:` applies — one you did not override with `--model` / `--provider`
   — switches the model too; `provider:` alone is enough, so a profile whose
   `model:` your `--model` overrides but whose `provider:` applies switches to

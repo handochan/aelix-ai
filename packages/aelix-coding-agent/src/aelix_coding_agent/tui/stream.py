@@ -26,13 +26,163 @@ import io
 import time
 from collections.abc import Callable
 
-from rich.console import Console
-from rich.markdown import Markdown
+from rich.cells import cell_len
+from rich.console import Console, ConsoleOptions, Group, RenderResult
+from rich.markdown import Markdown, TableElement
+from rich.table import Table
 from rich.text import Text
 
 
 def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(value, high))
+
+
+#: The fewest cells a table gives each of its columns, on average. A wide
+#: character takes two, and a column of one has nowhere to put it. Under this
+#: the table is written one row to a line instead (:func:`_rows_as_lines`).
+_MIN_TABLE_COLUMN = 2
+
+#: Room added to a table's own width when it is measured, so the measurement is
+#: never the width it was measured in.
+_MEASURE_SLACK = 64
+
+#: What stands between two cells of a row written as a line.
+_CELL_GAP = " | "
+
+
+def _natural_width(cells: list[Text]) -> int:
+    """The widest line among *cells*, in terminal cells, as rich measures a ``Text``.
+
+    ``splitlines``, not a split on ``\n``: rich MEASURES a cell's text by every
+    line boundary ``str.splitlines`` knows (U+2028 among them; it draws such a
+    cell on one line all the same), and a width that disagreed with rich's
+    would put a cell's content into what :func:`_table_is_too_narrow` takes
+    for the table's own edges and gutters.
+    """
+
+    return max((cell_len(line) for cell in cells for line in cell.plain.splitlines()), default=0)
+
+
+def _column_texts(table: Table) -> list[list[Text]]:
+    """Each column of *table* as ``[header, cell, ...]``, every entry a ``Text``."""
+
+    columns: list[list[Text]] = []
+    for column in table.columns:
+        entries = [column.header, *column.cells]
+        columns.append([e if isinstance(e, Text) else Text(str(e)) for e in entries])
+    return columns
+
+
+def _table_is_too_narrow(
+    table: Table, columns: list[list[Text]], console: Console, options: ConsoleOptions
+) -> bool:
+    """Whether ``options.max_width`` leaves *table*'s columns under the minimum each.
+
+    Decided from the number of columns and the width alone, never from what
+    the cells hold. An answer is rendered again at every delta and the rows
+    already stable are committed to the scrollback, so a choice that followed
+    the content could change a table's layout after its first rows were
+    committed: the scrollback then held both layouts and repeated rows
+    (measured by the Codex review of #946, at 16 columns with a long cell
+    arriving in a later row). A GFM table's column count is fixed by its
+    delimiter row, so this answer is the same from the first row to the last.
+
+    The cost of not looking at the cells: a table whose cells are short
+    enough to fit is still written as lines wherever its columns average
+    under two cells, though rich alone would have drawn it whole (20
+    one-character columns under 80 cells wide, 9 under 36, four short ones
+    under 16).
+
+    What is compared is the room left after the table's own edges and gutters,
+    which rich reports as the difference between the table's measured width
+    and its cells' (measured with room to spare, so a cell of any length is
+    not clamped to the measuring width).
+    """
+
+    if not columns:
+        return False
+    natural = sum(_natural_width(column) for column in columns)
+    roomy = options.update_width(natural + 4 * len(columns) + _MEASURE_SLACK)
+    chrome = console.measure(table, options=roomy).maximum - natural
+    return options.max_width - chrome < len(columns) * _MIN_TABLE_COLUMN
+
+
+def _rows_as_lines(columns: list[list[Text]]) -> Group:
+    """*columns* with each row on a line of its own, its cells separated by ``|``.
+
+    What a table becomes where the terminal has no room for its columns. The
+    header row is first, in bold; every line folds, so nothing is cut here
+    either. pi falls back to the table's markdown source in the same place
+    (``packages/tui/src/components/markdown.ts``, ``renderTable``).
+
+    ONE LINE TO A ROW, AND NOTHING THAT DEPENDS ON A LATER ROW. The stream
+    renderer commits every line above its live window while the answer still
+    arrives, and never takes a committed line back. A row drawn here is the
+    same lines whatever follows it, so a table that grows only adds lines
+    below. The first shape of this fallback wrote each row as ``header: value``
+    records: a row was one line a column, the header-only state and a half
+    arrived row put their lines into the scrollback before the values came,
+    and a 20-column table at 80 cells lost the values of its first columns
+    from the screen (the #946 delta verify).
+    """
+
+    lines: list[Text] = []
+    for row in range(max(len(column) for column in columns)):
+        line = Text(overflow="fold")
+        for index, column in enumerate(columns):
+            if index:
+                line.append(_CELL_GAP, style="dim")
+            if row < len(column):
+                line.append_text(column[row])
+        if row == 0:
+            line.stylize("bold")
+        lines.append(line)
+    return Group(*lines)
+
+
+class _FoldedTableElement(TableElement):
+    """A markdown table none of whose text is cut.
+
+    rich builds a markdown table with its columns' default overflow,
+    ``ellipsis``: a cell wraps at spaces, and a word wider than its column (a
+    path, a URL, an identifier, Korean or Japanese written with no spaces) is
+    cut to the column and ends in ``…``, the rest of it never drawn. Measured
+    on rich 14.3.4 at 120, 80, 50 and 30 columns, a three-column table with
+    four such cells lost all four. The answer's text was in the session and
+    nowhere on screen.
+
+    This element takes the table rich built, so its box and styles stay rich's
+    own for the installed version, and sets every column to ``fold``: a word
+    that does not fit continues on the next row of its cell. Where the width
+    leaves the columns under :data:`_MIN_TABLE_COLUMN` cells each, each row is
+    written on a line of its own (:func:`_rows_as_lines`). pi wraps cells the
+    same way and falls back to the markdown source when the table cannot fit
+    (``packages/tui/src/components/markdown.ts``, ``renderTable``).
+
+    What this does not reach: a table inside a list item or a block quote is
+    given what the nesting leaves of the width, and where that is under two
+    cells a wide character has nowhere to go; and ``<br>`` in a cell is inline
+    HTML, which rich's markdown drops for every paragraph, tables included.
+    """
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        for renderable in super().__rich_console__(console, options):
+            if not isinstance(renderable, Table):
+                yield renderable
+                continue
+            columns = _column_texts(renderable)
+            if _table_is_too_narrow(renderable, columns, console, options):
+                yield _rows_as_lines(columns)
+                continue
+            for column in renderable.columns:
+                column.overflow = "fold"
+            yield renderable
+
+
+class _AelixMarkdown(Markdown):
+    """rich's ``Markdown`` with :class:`_FoldedTableElement` for its tables."""
+
+    elements = {**Markdown.elements, "table_open": _FoldedTableElement}
 
 
 #: #177 — BiDi and format controls that may not reach the terminal from PROSE:
@@ -127,7 +277,7 @@ def markdown_lines(text: str, width: int) -> list[str]:
     # tables render with ``box.SIMPLE`` today, so this is the one-rule pin,
     # not a fix for a box that currently downgrades.
     Console(file=buf, force_terminal=True, width=width, legacy_windows=False).print(
-        Markdown(text), end=""
+        _AelixMarkdown(text), end=""
     )
     # #177 — AFTER rendering, because rendering is where ``&#8238;`` becomes
     # U+202E (see :data:`_FORMAT_CONTROLS`), and BEFORE ``splitlines``, which

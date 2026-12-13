@@ -116,7 +116,7 @@ from aelix_coding_agent.tui.render import (
 )
 from aelix_coding_agent.tui.shell_lane import ShellLane
 from aelix_coding_agent.tui.thinking_picker import run_thinking_picker
-from aelix_coding_agent.tui.width import terminal_columns
+from aelix_coding_agent.tui.width import terminal_columns, wrap_cells
 
 if TYPE_CHECKING:
     from aelix_agent_core.contracts.descriptor import DescriptorEnvelope
@@ -304,6 +304,35 @@ def agents_panel_opener(
             noun=("profile", "profiles"),
             effect_note=lambda: agents_effect_note(harness()),
             render_width_cap=width_cap,
+        )
+
+    return _open
+
+
+def agent_picker_opener(
+    service: AgentProfileService,
+    select: Callable[..., Awaitable[str | None]],
+    use: Callable[[str | None], Awaitable[str]],
+    commit: Callable[[Any], None],
+    width: Callable[[], int],
+) -> Callable[[], Awaitable[None]]:
+    """The identity picker of a bare ``/agents use``, as ``CommandContext.agent_picker``.
+
+    Module level for the reason :func:`agents_panel_opener` is: ``run_tui``
+    gains no branch. ``use`` is ``run_tui``'s own bridge, which reads the live
+    harness when it fires.
+    """
+
+    async def _open() -> None:
+        from aelix_coding_agent.tui.agent_picker import run_agent_picker
+
+        await run_agent_picker(
+            profiles=service.list,
+            active=functools.partial(_active_agent_profile_name, service),
+            select=select,
+            use=use,
+            commit=commit,
+            width=width,
         )
 
     return _open
@@ -1778,7 +1807,7 @@ async def run_tui(
             cursor = parent_meta
         table = Table.grid(padding=(0, 2))
         table.add_column(style="bold cyan", no_wrap=True)
-        table.add_column(style="white")
+        table.add_column(style="white", overflow="fold")
         for depth, ancestor in enumerate(chain):
             marker = "●" if depth == 0 else "↳"
             short_id = (getattr(ancestor, "id", "") or "")[:8]
@@ -2010,7 +2039,13 @@ async def run_tui(
             choice = await context.select(
                 "Settings — select to change (Esc to close)",
                 labels,
-                detail=lambda i, _rows=rows: [_rows[i].help] if _rows[i].help else [],
+                # #946 — the help wrapped to the picker, not one row the
+                # terminal's edge cuts: a setting's description is a sentence
+                # or three, and its last words say when the change applies.
+                detail=lambda i, _rows=rows: wrap_cells(
+                    _rows[i].help,
+                    terminal_columns(context.chrome, max_width=render_width_cap["value"]) - 4,
+                ),
                 initial_index=cursor_idx,
                 own=True,
             )
@@ -2046,7 +2081,7 @@ async def run_tui(
 
             if row.extension_setting is not None:
                 result = await apply_extension_setting(
-                    row, displayed_value=displayed_values[row_idx]
+                    row, displayed_value=displayed_values[row_idx], int_value=int_value
                 )
             else:
                 result = apply_setting(row, settings_manager, int_value=int_value)
@@ -2435,7 +2470,7 @@ async def run_tui(
 
         if model_registry is None:
             # ``run_tui`` declares ``model_registry`` optional and the sole
-            # production caller (``entry.py:5284``) always passes one, so this is
+            # production caller (``entry.py:5289``) always passes one, so this is
             # a test-only shape — but ``find_initial_model`` takes it REQUIRED and
             # dereferences it, and the except below would have shown the user the
             # resulting `'NoneType' object has no attribute …` verbatim. Say the
@@ -2866,6 +2901,17 @@ async def run_tui(
             else None
         ),
         use_agent=_use_agent if agent_service is not None else None,
+        agent_picker=(
+            agent_picker_opener(
+                agent_service,
+                functools.partial(context.select, own=True),
+                _use_agent,
+                _commit,
+                lambda: terminal_columns(context.chrome, max_width=render_width_cap["value"]),
+            )
+            if agent_service is not None
+            else None
+        ),
         run_cancellable=_run_cancellable,
     )
 
@@ -5560,7 +5606,7 @@ async def _input_loop(
         # blocked by it.
         turn_model = getattr(harness, "current_model", None)
         if turn_model is not None and turn_refusal(turn_model) is not None:
-            # Two audiences, discriminated exactly as entry.py:5174-5190 and
+            # Two audiences, discriminated exactly as entry.py:5179-5195 and
             # the first-run wizard already do it: an EMPTY ``get_available()``
             # is the zero-credential user the wizard just spoke to, and
             # ``unsupported_message``'s "check the model id and provider

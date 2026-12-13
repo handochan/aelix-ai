@@ -181,7 +181,7 @@ a repository's `.aelix/settings.json` cannot change them.
 | Key | Default | What it does |
 | --- | --- | --- |
 | `enabled` | `true` | `false` turns background jobs off for the next launch (owner OQ-S3-4, 2026-11-12: "전역 설정 (권장)"). |
-| `limits.agents` | 4 | How many delegated agents run at once — foreground and background — in the TUI, `-p` and json. An integer from 1 to 16. |
+| `limits.agents` | 4 | How many delegated agents run at once — foreground and background — in the TUI, `-p` and json. An integer from 1 to 16. `/settings` has an `Agents at once` row that writes it, while background jobs are on (#947). |
 | `limits.bash` | 4 | How many background `bash` commands run at once. An integer from 1 to 16. |
 | `maxTotal` | off (`null`) | A bound across every kind, an extension's included. An integer from 1 to 32. |
 
@@ -194,9 +194,54 @@ a repository's `.aelix/settings.json` cannot change them.
   the next one and never stops a running job. A value outside its range falls back to the
   default with one warning (`tests/jobs/test_admission_611.py`). A refused start says which
   setting refused it.
+- **One parallel `agent` call** runs as many of its tasks at once as are free under
+  `limits.agents` (#947, ADR-0325 D7): four at the default, eight with the setting at 8 (the
+  #947 verify measured a peak of 8 live children, and 4 before the change). A change of the
+  setting applies when the next call takes its slots; a call already running keeps the slots it
+  has, and a refusal for this bound names the setting's key, as before.
 - **Over `--mode rpc`** `limits.agents` and `maxTotal` apply as in the TUI since #612: the
   delegation job kind is registered there now
   ([ADR-0307](https://github.com/handochan/aelix-ai/blob/main/docs/decisions/0307-a-cancelled-delegations-report-is-its-calls-result-and-a-session-change-settles-the-turn-first.md) D7).
+
+
+### Delegation limits
+
+How many agents the model may START is bounded separately from how many run at once (#947,
+ADR-0325). Both bounds are read from your global settings file only.
+
+```json
+{ "delegation": { "maxPerPrompt": 20, "maxPerSession": 200 } }
+```
+
+| Key | Default | What it bounds | `/settings` row |
+| --- | --- | --- | --- |
+| `delegation.maxPerPrompt` | 12 | Agents the model may start for one of your prompts. An integer from 1 to 100. | `Agents per prompt` |
+| `delegation.maxPerSession` | no limit | Agents the model may start in one session. An integer from 1 to 1000; `null` or 0 is no limit. | `Agents per session` (0 = no limit) |
+
+- Each child the model starts counts once, in a single call, a batch, a resume or a background
+  spawn, and is not given back when it fails. A background start the call was cancelled out of
+  is counted too. `/agents run`, a host's `children/resume` and a background job's own run are
+  not counted.
+- The per-session count belongs to the session as this process holds it: `/new`, `/resume`,
+  `/fork` and a `/reload` that rebuilds the session start a new count.
+- A call that would go over what is left when it is made is refused whole, before any dialog.
+  The refusal names the limit, its `/settings` row and its key
+  (`tests/agents_ext/test_delegation_limits_947.py`).
+- **A change in `/settings` applies from your next prompt.** The prompt that is running keeps
+  the limits it started with, so a call you already approved is not cut short.
+- **A change you make in the file applies the next time you launch aelix.** The limits are read
+  once, when aelix starts, so that nothing the model writes during a turn can lift the bound of
+  that turn (ADR-0325 D3). `/reload` does not re-read them.
+- A value outside its range falls back to the default, with one warning at startup.
+- A write that fails (measured with a settings file that no longer parses, and with a
+  read-only settings folder) leaves the limit's value where it was, in the session and in the
+  file, and the row says the setting is unavailable. `Agents at once` behaves the same. The
+  next write of any setting then writes that key as the session holds it: an edit of the same
+  key you made by hand while repairing the file is overwritten, and a value that was not a
+  number is removed.
+
+What you cannot change: a delegated agent cannot delegate (depth 1), one call carries at most 8
+tasks, and each limit has the maximum above.
 
 ## If aelix itself dies
 

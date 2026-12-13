@@ -361,6 +361,32 @@ def _carry_write(source: Settings, target: Settings, name: str, nested: str | No
         setattr(target, name, copy.deepcopy(value))
 
 
+def _is_dotted_dict_key(value: object, key: str) -> bool:
+    """Whether *key* addresses one key two levels down the raw dict *value* (#947)."""
+
+    return isinstance(value, dict) and "." in key
+
+
+def _merge_dotted_key(merged: dict[str, Any], value: object, key: str) -> None:
+    """Set or remove ``<head>.<leaf>`` of *merged* from the in-memory *value* (#947).
+
+    *merged* is the nested object as the file holds it, so the write changes
+    one leaf and keeps every sibling the file has, whoever wrote it. A leaf
+    this process holds as ``None``, or does not hold, is removed.
+    """
+
+    head, leaf = key.split(".", 1)
+    held = value.get(head) if isinstance(value, dict) else None
+    ours = held.get(leaf) if isinstance(held, dict) else None
+    base = merged.get(head)
+    inner: dict[str, Any] = dict(base) if isinstance(base, dict) else {}
+    if ours is None:
+        inner.pop(leaf, None)
+    else:
+        inner[leaf] = ours
+    merged[head] = inner
+
+
 class SettingsManager:
     """Pi parity: ``settings-manager.ts:241-1067`` ``SettingsManager``.
 
@@ -1315,6 +1341,12 @@ class SettingsManager:
                         base_nested = {}
                     merged_nested: dict[str, Any] = dict(base_nested)
                     for nested_py_key in nested_modified:
+                        if _is_dotted_dict_key(value, nested_py_key):
+                            # #947 — one key two levels down a raw dict
+                            # (``backgroundJobs.limits.<kind>``): merged into
+                            # the object as the FILE holds it now.
+                            _merge_dotted_key(merged_nested, value, nested_py_key)
+                            continue
                         nested_json_key = py_to_json.get(
                             nested_py_key, nested_py_key
                         )
@@ -1699,6 +1731,69 @@ class SettingsManager:
         for key in {"maxTotal", "enabled"} & value.keys():
             out[key] = value[key]
         return out
+
+    def set_background_jobs_limit(self, key: str, value: int | None) -> None:
+        """Persist ``backgroundJobs.limits.<key>`` to the GLOBAL scope (#947); ``None`` removes it.
+
+        Written as given: the range is the reader's (``jobs/admission.py``,
+        which falls back to the kind's default on a value it refuses), and the
+        caller that offers a row for it clamps before it writes. Global only,
+        as :meth:`get_background_jobs_settings` reads. Only this key is
+        written: the other limits and the rest of ``backgroundJobs`` stay as
+        the FILE holds them when the write runs, so a change another process
+        made meanwhile is kept. A key name with a ``.`` in it is refused: the
+        write addresses the key by a dotted path.
+        """
+
+        if not key or "." in key:
+            raise ValueError(f"not a background-jobs limit key: {key!r}")
+        current = self._global_settings.background_jobs
+        merged: dict[str, Any] = dict(current) if isinstance(current, dict) else {}
+        held = merged.get("limits")
+        limits: dict[str, Any] = dict(held) if isinstance(held, dict) else {}
+        if value is None:
+            limits.pop(key, None)
+        else:
+            limits[key] = value
+        merged["limits"] = limits
+        self._global_settings.background_jobs = merged
+        # ``limits.<key>``, not ``limits``: the write then sets this one key in
+        # the ``limits`` object the file holds at that moment
+        # (:func:`_merge_dotted_key`). Marking ``limits`` replaced the whole
+        # object with this process's copy of it, and a ``limits.bash`` another
+        # process had changed since this one read the file went back.
+        self._mark_modified("background_jobs", f"limits.{key}")
+        self._save()
+
+    # --- delegation (aelix-original, #947, ADR-0325) ---
+    def get_delegation_settings(self) -> dict[str, Any]:
+        """``delegation`` from the GLOBAL scope only (#947): a copy of the raw object, or ``{}``.
+
+        Validation is the reader's (``aelix_agents/limits.py``, at every
+        delegation). Global only for the reason :meth:`get_features_agents`
+        gives: a trusted repository must not raise how many agents its own
+        instructions can start by shipping ``.aelix/settings.json``.
+        """
+
+        value = self._global_settings.delegation
+        return dict(value) if isinstance(value, dict) else {}
+
+    def set_delegation_limit(self, key: str, value: int | None) -> None:
+        """Persist ``delegation.<key>`` to the GLOBAL scope (#947); ``None`` removes it.
+
+        Written as given, like :meth:`set_background_jobs_limit`. The caller
+        must ``await`` :meth:`flush` (see :meth:`set_features_agents`).
+        """
+
+        current = self._global_settings.delegation
+        merged: dict[str, Any] = dict(current) if isinstance(current, dict) else {}
+        if value is None:
+            merged.pop(key, None)
+        else:
+            merged[key] = value
+        self._global_settings.delegation = merged
+        self._mark_modified("delegation", key)
+        self._save()
 
     def set_features_agents(self, enabled: bool) -> None:
         """Persist the agent-delegation kill switch to the GLOBAL scope.

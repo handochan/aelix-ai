@@ -3580,6 +3580,11 @@ async def _async_main(argv: list[str], startup: contextlib.AsyncExitStack) -> in
                 # inert: the clamp would read DEFAULT, whose child mode is
                 # ``plan``, so every delegation would be silently read-only.
                 posture=permission_posture,
+                # #947 (ADR-0325) — the store the delegation limits are read
+                # from once and saved to by their ``/settings`` rows. The
+                # numbers, their ranges and their defaults are the extension's
+                # (``aelix_agents/limits.py``); this hands it the file.
+                settings=settings_manager,
                 # #612 (ADR-0308) — beside the posture, the approval back-channel:
                 # whether someone here answers a child (the TUI's dialog, or an
                 # RPC host that turned child approvals on), and the arbiter. One

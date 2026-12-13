@@ -92,10 +92,10 @@ async def run_mcp_viewer(
     # Bounded with an ellipsis: one long name used to push every other column
     # off an 80-column screen, ``disabled`` included (#512 verify V5). The
     # endpoint is the column that gives way: it wraps after the transport word,
-    # and a path or url longer than the column is cut with ``…``. A state word
-    # and a count are never folded.
+    # and a path or url longer than the column continues on the next row
+    # (#946; it was cut with ``…``). A state word and a count are never folded.
     table.add_column(style="bold cyan", no_wrap=True, max_width=28, overflow="ellipsis")
-    table.add_column(style="white")  # transport + endpoint
+    table.add_column(style="white", overflow="fold")  # transport + endpoint
     table.add_column(style="white", no_wrap=True)  # state
     table.add_column(style="white", justify="right", no_wrap=True)  # tool count
     for status in statuses:

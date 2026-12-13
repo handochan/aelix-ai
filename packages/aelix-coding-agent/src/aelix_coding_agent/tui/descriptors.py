@@ -502,7 +502,7 @@ class DescriptorRenderer:
             table = Table(title=title)
             headers = [Text(heading(str(c.get("header", c.get("key", ""))))) for c in columns]
             for header in headers:
-                table.add_column(header)
+                table.add_column(header, overflow="fold")
             keys = [str(c.get("key", c.get("header", ""))) for c in columns]
             for row in row_data:
                 if isinstance(row, dict):
@@ -521,8 +521,8 @@ class DescriptorRenderer:
 
         if view == "form":
             form = Table(show_header=False, box=None, title=title)
-            form.add_column("field")
-            form.add_column("value")
+            form.add_column("field", overflow="fold")
+            form.add_column("value", overflow="fold")
             for row in row_data:
                 if isinstance(row, dict):
                     for label, item in row.items():

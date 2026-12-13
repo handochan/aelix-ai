@@ -45,6 +45,9 @@ _EXPECTED: dict[tuple[str, str, str], list[bool]] = {
     ("tui/shell.py", "_open_settings", "context.select"): [True],  # /settings (#404 too)
     ("tui/shell.py", "_open_model_picker", "partial(context.select)"): [True],  # /model
     ("tui/shell.py", "_open_thinking_picker", "partial(context.select)"): [True],  # /thinking
+    # #945 — the identity picker of a bare /agents use, built where run_tui
+    # makes the command context and handed to ``agent_picker_opener``.
+    ("tui/shell.py", "run_tui", "partial(context.select)"): [True],  # /agents use
     ("tui/shell.py", "_open_trust", "context.select"): [True],  # /trust
     ("tui/shell.py", "_open_login", "partial(context.select)"): [True],  # /login
     ("tui/shell.py", "_open_login", "partial(context.confirm)"): [True],
@@ -80,6 +83,7 @@ _EXPECTED: dict[tuple[str, str, str], list[bool]] = {
     ("tui/login_wizard.py", "run_logout", "confirm()"): [False],
     ("tui/model_picker.py", "run_model_picker", "select()"): [False],
     ("tui/thinking_picker.py", "run_thinking_picker", "select()"): [False],
+    ("tui/agent_picker.py", "run_agent_picker", "select()"): [False],  # #945
 }
 
 _HELPERS = ("select_declared", "select_with_cancel")

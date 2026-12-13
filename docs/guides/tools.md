@@ -112,7 +112,7 @@ added every extension tool. Now nothing widens them: an extension's
 `set_active_tools` can only narrow the set, and `/reload` keeps it.
 
 An agent profile's `tools:` and `builtin_tools: false` (`--agent`, `/agents
-use`) are locks in the same way, shown as `profile` until `/agents use --none`.
+use`) are locks in the same way, shown as `profile` until `/agents default`.
 
 The background-job tools `job` and `job_stop` count as built-ins for these flags
 (#779; the lead's call, R9): `--no-builtin-tools` and a profile's `builtin_tools:
