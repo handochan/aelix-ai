@@ -304,12 +304,15 @@ def test_the_map_less_deepseek_v4_rows_get_pis_map(
 
 
 #: DeepSeek V4 rows a refresh added with a map of their own: OpenRouter's
-#: ``supported_efforts`` (the two OpenRouter rows) and models.dev's effort list
+#: ``supported_efforts`` (the OpenRouter rows) and models.dev's effort list
 #: (Cloudflare's). Decision 5's rule is for a row "that has no map" (ADR-0266),
 #: so these keep the evidence they came with (#172's fold-back, review round 1).
+#: The 2026-12-13 fold-back added the third OpenRouter one, the ``:tee`` route of
+#: V4.1 Flash 1017, whose public list names the same four efforts.
 _DERIVED_MAP_DEEPSEEK_V4 = {
     ("openrouter", "deepseek/deepseek-v4.1-flash"),
     ("openrouter", "deepseek/deepseek-v4.1-flash-1017"),
+    ("openrouter", "deepseek/deepseek-v4.1-flash-1017:tee"),
     ("cloudflare-workers-ai", "@cf/deepseek-ai/deepseek-v4.1-flash-1017"),
 }
 #: What they derive to: OpenRouter's ``supported_efforts`` ``[max, high, low,
@@ -357,8 +360,10 @@ def test_every_deepseek_v4_completions_row_follows_pis_rule() -> None:
                 # rows have it; pi's substring rule misses the ``.1``.
                 assert tm.get("low") == "low", (provider, model_id, tm)
     # 15 map-less on 7faf4b9a + the 8 DeepSeek V4 rows of the 24, + the 4
-    # map-less V4.1 Flash rows the #172 fold-back of 2026-10-27 added.
-    assert covered == 27
+    # map-less V4.1 Flash rows the #172 fold-back of 2026-10-27 added, + the
+    # map-less opencode ``deepseek-v4.1-flash-ultra-fast`` of the 2026-12-13
+    # fold-back (the Flash map, by hand).
+    assert covered == 28
     assert derived == len(_DERIVED_MAP_DEEPSEEK_V4)
 
 

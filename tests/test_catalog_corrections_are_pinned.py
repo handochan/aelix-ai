@@ -429,16 +429,25 @@ def test_every_bedrock_eu_profile_is_served_from_an_eu_region() -> None:
 
 
 @pytest.mark.parametrize("provider", ["minimax", "minimax-cn"])
-def test_minimax_m3_1_flash_is_adaptive_where_its_predecessors_are_not(provider: str) -> None:
+@pytest.mark.parametrize("model_id", ["MiniMax-M3.1-Flash", "MiniMax-M4"])
+def test_minimax_m3_1_flash_is_adaptive_where_its_predecessors_are_not(
+    provider: str, model_id: str
+) -> None:
     """Review round 1. Without the flag it was sent ``thinking: disabled`` with
     no level and a 16384-token budget at ``high``. pi.dev's rows carry
     ``forceAdaptiveThinking`` and hide ``off``/``minimal``, and models.dev lists
     ``low`` to ``max``; the shipped M3 and M2.x rows are budget rows in both.
-    Unmeasured: no MiniMax key."""
+    Unmeasured: no MiniMax key.
+
+    The 2026-12-13 fold-back: ``MiniMax-M4`` arrived the same way, a budget row
+    with no map, while pi.dev's rows carry the flag and M3.1 Flash's map and
+    models.dev lists ``low`` to ``max`` with no toggle. It takes M3.1 Flash's
+    flag and map. models.dev says it takes no temperature; the adapter never
+    sends one here, because thinking is never disabled on this row."""
 
     from aelix_ai.providers._anthropic_transforms import supports_adaptive_thinking
 
-    row = _row(provider, "MiniMax-M3.1-Flash")
+    row = _row(provider, model_id)
     assert supports_adaptive_thinking(row)
     assert get_supported_thinking_levels(row) == ["low", "medium", "high", "xhigh", "max"]
     assert not supports_adaptive_thinking(_row(provider, "MiniMax-M3"))
@@ -511,3 +520,40 @@ def test_gemini_rows_that_cannot_switch_thinking_off_do_not_offer_it(provider: s
 
     levels = get_supported_thinking_levels(_row(provider, model_id))
     assert "off" not in levels and "minimal" not in levels, levels
+
+
+# === the fold-back of 2026-12-13, before 0.1.2 ===============================
+
+
+def test_opencode_qwen3_8_omni_flash_rides_chat_completions() -> None:
+    """It inherited the ``qwen`` family's ``anthropic-messages`` transport at
+    ``https://opencode.ai/zen``. models.dev gives it no package of its own, so
+    the provider's ``@ai-sdk/openai-compatible`` applies, which 66 of the 68
+    shipped opencode rows without a package of their own follow; pi.dev's row is
+    ``openai-completions``. It takes the transport 62 of opencode's 68 shipped
+    ``openai-completions`` rows carry, and the map the generator derives on that
+    wire from models.dev's ``[none, low, medium, xhigh]``, which is pi.dev's.
+    Unmeasured: no opencode key."""
+
+    row = _row("opencode", "qwen3.8-omni-flash")
+    assert row.api == "openai-completions"
+    assert row.base_url == "https://opencode.ai/zen/v1"
+    assert row.compat is None and row.headers is None
+    assert get_supported_thinking_levels(row) == ["off", "low", "medium", "xhigh"]
+    assert (row.thinking_level_map or {})["off"] == "none"
+
+
+def test_huggingface_inkling_2_small_does_not_send_none_for_off() -> None:
+    """The fold-back's one ``!`` line. The shipped row sent off as
+    ``reasoning_effort: "none"``; models.dev's huggingface row now lists effort
+    ``[minimal, low, medium, high, max]`` without ``none``, and pi.dev's row
+    hides ``off``. Hidden here too, so off sends no effort and a fitted off
+    lands on ``minimal``, the lowest level that list names. ``Inkling-2-Mini``,
+    whose list there keeps ``none``, keeps ``"off": "none"``. Unmeasured: no
+    Hugging Face key."""
+
+    row = _row("huggingface", "thinkingmachines/Inkling-2-Small")
+    assert (row.thinking_level_map or {})["off"] is None
+    assert get_supported_thinking_levels(row)[0] == "minimal"
+    mini = _row("huggingface", "thinkingmachines/Inkling-2-Mini")
+    assert (mini.thinking_level_map or {})["off"] == "none"

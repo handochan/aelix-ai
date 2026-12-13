@@ -22,6 +22,61 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
 
 ### Added
 
+- **99 models the catalog was missing**, folded back from models.dev and
+  OpenRouter with `scripts/refresh_catalog.py --apply` (RELEASING.md "Before
+  every release"). Both lists were fetched on 2026-12-13 at 17:40Z, and the
+  plan over them equals the plan over the copies fetched at 17:39Z. The catalog
+  goes from 2051 to 2150 rows across the same 35 providers. Compared row by row,
+  the generator removed, moved or changed no shipped row; the review changed one
+  by hand (below). A second dry run at 18:01Z proposes nothing and no `off` or
+  floor fill. The new rows, by wire:
+  - 60 on Chat Completions: 31 on OpenRouter (GLM 5.4, MiniMax M4, GPT-6.3
+    Astra, Step 5, Ergo 1.0, Qwen4 35B, the Gemini Carbon, Neon and Hydrogen
+    aliases and 13 `:tee` routes among them, 22 with thinking levels from
+    OpenRouter's public list), 13 on Hugging Face's router (Qwen, LiquidAI,
+    Xiaomi MiMo V2.6, Ergo), 5 on `nvidia` (Kimi K3.1 Pro, Mistral Large 4,
+    Inkling 2, Nemotron 3.5), which sends no effort, as its shipped rows do,
+    and the rest on `opencode`, `opencode-go` and `together`.
+  - 22 on an Anthropic endpoint: 17 on Vercel's gateway, as every Vercel row
+    is, MiniMax M4 on `minimax` and `minimax-cn`, and MiMo V2.6 Pro UltraSpeed
+    on the three Xiaomi token plans.
+  - 6 on the Responses API: GPT-6.3 Astra and three Healthcare rows on
+    `openai`, GPT-6.3 Astra and Muse Ember 1.1 on `opencode`, with the levels
+    models.dev lists.
+  - 11 on providers this build has no adapter for or that need Google Cloud
+    configuration: 8 on Bedrock (GPT-5.4, 5.5 and 6.3 Astra, GLM 5.4, Claude
+    Sonnet 5.5 `jp.`), 1 on Mistral and 2 Vertex DeepSeek V4.1 Flash rows.
+
+  Each uses an endpoint some shipped row of its provider already uses. pi.dev
+  lists 97 of the 99: 91 of those on pi.dev's wire and 78 with pi.dev's
+  thinking map. The generator skipped 389 others by its own rules (277
+  cannot call a tool, 110 have no transport to inherit, 2 have no output or
+  context limit). The review corrected 6 rows by hand, 5 of them new. None
+  was measured against a provider:
+  - MiniMax M4 on `minimax` and `minimax-cn` arrived as a budget row with no
+    thinking levels. It now thinks adaptively with MiniMax M3.1 Flash's levels:
+    `low` to `max`, no `off`. pi.dev's rows carry `forceAdaptiveThinking` and
+    that map, and models.dev lists effort `low` to `max` with no toggle.
+    models.dev also says it takes no temperature; the adapter sends none on
+    this row, because thinking is never disabled there.
+  - Claude Sonnet 5.5's `jp.` Bedrock row offers `xhigh` and `max`, as its
+    shipped Bedrock twins do (ADR-0266's `sonnet-5` rule). It is inert: this
+    build has no Bedrock adapter.
+  - opencode's `deepseek-v4.1-flash-ultra-fast` takes the DeepSeek V4.1 Flash
+    map (`low`, `high`, `max`), as opencode's shipped V4.1 Flash rows do
+    (ADR-0266's rule for a map-less DeepSeek V4 row). models.dev lists `low`,
+    `high` and `max` for it.
+  - opencode's `qwen3.8-omni-flash` uses Chat Completions at
+    `https://opencode.ai/zen/v1`. It had inherited the Qwen rows' Anthropic
+    endpoint. models.dev gives it no package of its own, so opencode's
+    `@ai-sdk/openai-compatible` applies, which 66 of the 68 such shipped
+    opencode rows follow. pi.dev's row is on Chat Completions, and its levels
+    are the ones models.dev lists, as pi.dev's are.
+  - The run's one `!` line: Hugging Face's `thinkingmachines/Inkling-2-Small`,
+    a shipped row, no longer sends `reasoning_effort: "none"` for off.
+    models.dev's Hugging Face row listed `none` when the fold-back of
+    2026-11-25 added it and now lists effort `minimal` to `max` without it,
+    and pi.dev's row hides `off`.
 - **`aelix --update`, and a launch-time "update now?" in the TUI that offers to
   restart on the same session (#124, ADR-0323).** `aelix --update` reads the release
   feed at once and runs the update for the way aelix was installed: the install line
