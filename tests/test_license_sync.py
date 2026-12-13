@@ -80,3 +80,35 @@ def test_committed_sbom_matches_project_version() -> None:
     )
     bom = json.loads(sbom_path.read_text())
     assert bom["metadata"]["component"]["version"] == version
+
+
+def test_committed_sbom_names_the_versions_the_lock_holds() -> None:
+    """Every component of the SBOM is at the version ``uv.lock`` holds for its name.
+
+    The SBOM is generated from the lock and committed, so a lock that moves
+    after it (a Dependabot bump picked into a release) leaves it naming the old
+    version: 0.1.2's first SBOM said filelock 4.2.1, the version with 30 open
+    advisories, beside a lock and a CHANGELOG line that said 4.3.0. The file
+    ships as a Release asset and inside the sdist, where it cannot be replaced.
+    Regenerate with ``uv run python scripts/generate_sbom.py``.
+    """
+
+    with open(REPO / "pyproject.toml", "rb") as f:
+        version = tomllib.load(f)["project"]["version"]
+    with open(REPO / "uv.lock", "rb") as f:
+        locked = {package["name"]: package["version"] for package in tomllib.load(f)["package"]}
+    bom = json.loads((REPO / "sbom" / f"aelix-{version}.cdx.json").read_text())
+
+    def canonical(name: str) -> str:
+        return name.lower().replace("_", "-").replace(".", "-")
+
+    held = {canonical(name): number for name, number in locked.items()}
+    stale = [
+        f"{component['name']} {component['version']} (the lock holds {held[canonical(component['name'])]})"
+        for component in bom["components"]
+        if canonical(component["name"]) in held
+        and component["version"] != held[canonical(component["name"])]
+    ]
+    assert not stale, stale
+    named = {canonical(component["name"]) for component in bom["components"]}
+    assert "filelock" in named, "the check above must be reading real components"

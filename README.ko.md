@@ -438,8 +438,9 @@ Windows는 실험적입니다([플랫폼 지원](#플랫폼-지원)).
 - RPC 호스트는 아직 실행 중 입력이 어디서 왔는지, 언제 소비되거나 철회됐는지 볼 수
   없습니다 ([#865](https://github.com/handochan/aelix-ai/issues/865)).
 - RPC `set_thinking_level`과 확장의 `set_thinking_level`은 어떤 문자열이든 단계로 받아
-  세션에 넘깁니다(실행해 보지 않고 코드에서 읽은 내용입니다). 단계가 아닌 문자열을
-  거부하는 것은 TUI의 `/thinking <level>`뿐입니다. 단계 이름을 소문자로 보내세요
+  세션에 넘깁니다(실행해 보지 않고 코드에서 읽은 내용입니다). TUI의
+  `/thinking <level>`은 단계가 아닌 문자열을 거부하지만, 이 둘은 아직 그렇지 않습니다.
+  단계 이름을 소문자로 보내세요
   ([#949](https://github.com/handochan/aelix-ai/issues/949)).
 
 #### 확장 작성자
