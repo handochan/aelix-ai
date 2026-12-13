@@ -67,7 +67,7 @@ model had no legal value to pass — delegation was 0% usable out of the box.
 
 It is deliberately NOT a security boundary: bundled files ship with the code, so
 they are exactly as trusted as the code, and every gate in the tree tests the
-literal ``"project"`` (``runtime.py:511``, ``consent.py:573``, ``posture.py:234``,
+literal ``"project"`` (``runtime.py:562``, ``consent.py:573``, ``posture.py:234``,
 ``profile.py``'s ``extensions:`` cut, ``discovery.py:401``). ``"bundled"`` falls
 through all of them the same way ``"user"`` does, which is the intended reading."""
 
@@ -93,7 +93,7 @@ _INHERIT = "inherit"
 the documented default and MUST normalize to :data:`None`: left as a literal
 id it reaches ``resolve_model('inherit', None)`` → ``Model(id='inherit',
 provider='', api='unknown')`` → the #98 unrunnable gate at
-``cli/entry.py:4967-4978``."""
+``cli/entry.py:4972-4983``."""
 
 _KNOWN_KEYS: frozenset[str] = frozenset(
     {
@@ -435,17 +435,7 @@ def parse_profile(
         frontmatter, "approval_mode", _APPROVAL_MODES, "inherit", _err
     )
 
-    thinking: str | None = None
-    raw_thinking = frontmatter.get("thinking")
-    if raw_thinking is not None:
-        if isinstance(raw_thinking, str) and raw_thinking in VALID_THINKING_LEVELS:
-            thinking = raw_thinking
-        else:
-            _err(
-                "invalid_metadata",
-                f"thinking must be one of {', '.join(VALID_THINKING_LEVELS)} "
-                f"(got {raw_thinking!r})",
-            )
+    thinking = _parse_thinking(frontmatter, _err)
 
     output_cap = _parse_positive_int(frontmatter, "output_cap", 51200, _err)
     timeout_ms = _parse_ignored_timeout(frontmatter, _warn)
@@ -564,6 +554,30 @@ def _joined(value: Any) -> Any:
 
 
 # === Validation helpers =====================================================
+
+
+def _parse_thinking(frontmatter: dict[str, Any], err: Any) -> str | None:
+    """``thinking``: one of the levels, or ``None`` when the key is absent or refused.
+
+    #400 — YAML 1.1 reads an unquoted ``off`` (and ``no``, ``false``) as the
+    boolean False, so ``thinking: off``, the spelling the guide gives, was
+    refused with "got False" and only ``thinking: "off"`` loaded. A False is
+    ``off``. No other level is a YAML boolean; ``True`` (``on``, ``yes``) names
+    no level and is refused like any other value that is not one.
+    """
+
+    raw = frontmatter.get("thinking")
+    if raw is False:
+        raw = "off"
+    if raw is None:
+        return None
+    if isinstance(raw, str) and raw in VALID_THINKING_LEVELS:
+        return raw
+    err(
+        "invalid_metadata",
+        f"thinking must be one of {', '.join(VALID_THINKING_LEVELS)} (got {raw!r})",
+    )
+    return None
 
 
 def _validate_name(name: str) -> list[str]:

@@ -1,6 +1,6 @@
 # ADR-0256: Extension-owned global settings toggles
 
-Status: Accepted
+Status: Accepted. Amended 2026-12-14 (#947, ADR-0325): a row can be a whole number, `kind="int"` with a range; see the note at the end.
 Date: 2026-10-08
 Issue: [#403](https://github.com/handochan/aelix-ai/issues/403)
 
@@ -59,3 +59,17 @@ wrong-owner dispatch regressions both failed before their repairs.
 `tests/tui/test_run_tui_extension_settings.py` drives the real `/settings` modal and
 key pipeline through two fresh TUI instances with a persistent synthetic owner.
 Actual terminal and installed Aelix Memory wheel verification are recorded separately.
+
+## Note (2026-12-14, #947, ADR-0325): a row can be a whole number
+
+`register_setting` takes `kind="int"` with a required `minimum` and `maximum`
+(integers, `minimum <= maximum`); `kind` defaults to `"bool"`, for which a range is
+refused. An `int` row's getter must answer exactly `int` and its setter is given the
+typed number brought into the range, so an owner never sees one outside it.
+`RegisteredSetting` carries `kind`, `minimum` and `maximum`. The menu shows the
+value, asks for a number with the range in the prompt and confirms with the getter's
+answer after the write; a failure keeps the generic diagnostic of this ADR. A boolean
+registration, its row and its confirmation line are unchanged
+(`tests/extensions/test_settings_contributions.py` passes as it was;
+`tests/extensions/test_int_settings_947.py` covers the new kind). The first owner is
+the bundled agents extension (ADR-0325 D6).

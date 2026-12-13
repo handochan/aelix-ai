@@ -284,6 +284,11 @@ class CommandContext:
     to the CLI baseline. Returns the status line the handler commits; raises
     ``ProfileError`` for anything it refuses. ``None`` in headless tests / when
     entry.py built no service (ADR-0196)."""
+    agent_picker: Callable[[], Awaitable[None]] | None = None
+    """``run_tui`` wires this to :func:`tui.agent_picker.run_agent_picker`: the
+    identity picker a bare ``/agents use`` opens, whose first row is the default
+    identity. ``None`` (headless tests, a host with no picker) leaves the bare
+    form on its usage line."""
     run_cancellable: Callable[..., Awaitable[Any]] | None = None
     """``run_tui`` wires this so a handler's LONG work can be interrupted
     (#604, ADR-0276 D15). It runs the awaitable as a task, marks the TUI running
@@ -305,7 +310,7 @@ def build_help_renderable(commands: list[BuiltinCommand]) -> RenderableType:
 
     table = Table.grid(padding=(0, 2))
     table.add_column(style="bold cyan", no_wrap=True)
-    table.add_column(style="white")
+    table.add_column(style="white", overflow="fold")
     for command in commands:
         # #508 — an alias beside its command, from the same metadata the ``/``
         # menu reads, so the two cannot disagree about what ``/tools`` is.
@@ -536,7 +541,7 @@ async def _cost_handler(ctx: CommandContext, args: str) -> None:
         return
     table = Table.grid(padding=(0, 2))
     table.add_column(style="bold cyan", no_wrap=True)
-    table.add_column(style="white")
+    table.add_column(style="white", overflow="fold")
     table.add_row("messages", str(getattr(stats, "total_messages", 0)))
     for name in ("input", "output", "total"):
         table.add_row(f"{name} tokens", str(getattr(getattr(stats, "tokens", None), name, 0)))
@@ -593,7 +598,7 @@ async def _tools_handler(ctx: CommandContext, args: str) -> None:
         return
     table = Table.grid(padding=(0, 2))
     table.add_column(style="bold cyan", no_wrap=True)
-    table.add_column(style="white")
+    table.add_column(style="white", overflow="fold")
     for tool in tools:
         name = getattr(tool, "name", str(tool))
         desc = getattr(tool, "description", None) or ""
@@ -646,7 +651,7 @@ async def _skills_handler(ctx: CommandContext, args: str) -> None:
 
     table = Table.grid(padding=(0, 2))
     table.add_column(style="bold cyan", no_wrap=True)
-    table.add_column(style="white")
+    table.add_column(style="white", overflow="fold")
     for skill in skills:
         name = getattr(skill, "name", str(skill))
         desc = getattr(skill, "description", None) or ""
@@ -692,7 +697,7 @@ async def _skill_handler(ctx: CommandContext, args: str) -> None:
 # capability the model may reach for.
 
 _AGENTS_USAGE = (
-    "Usage: /agents [list | show <name> | use <name> | use --none | "
+    "Usage: /agents [list | show <name> | use [<name>] | default | "
     "run <name> <task>]"
 )
 """One source for the usage text, shared by every error path below so the help
@@ -816,11 +821,13 @@ def _render_agents_table(
     if view is not None:
         table.add_column(style="white", no_wrap=True)
     table.add_column(style="magenta", no_wrap=True)
-    table.add_column(style="white", no_wrap=True)
+    # MODEL folds (#946): a long route (``provider/vendor/model:variant``) was
+    # cut with ``…`` and pushed TOOLS and DESCRIPTION off an 80-column row.
+    table.add_column(style="white", overflow="fold")
     # TOOLS and DESCRIPTION wrap — an allowlist or a one-liner can be long, and
     # pushing the remaining columns off the terminal is worse than two rows.
-    table.add_column(style="white")
-    table.add_column(style="white")
+    table.add_column(style="white", overflow="fold")
+    table.add_column(style="white", overflow="fold")
     heads = ["NAME", "SCOPE", "MODEL", "TOOLS", "DESCRIPTION"]
     if view is not None:
         heads.insert(1, "ON")
@@ -919,7 +926,7 @@ def _render_agent_profile(
 
     fields = Table.grid(padding=(0, 2))
     fields.add_column(style="bold cyan", no_wrap=True)
-    fields.add_column(style="white")
+    fields.add_column(style="white", overflow="fold")
     fields.add_row("name", profile.name)
     fields.add_row("description", profile.description)
     fields.add_row("scope", profile.scope)
@@ -1003,7 +1010,7 @@ def _delegates_to_cell(profile: AgentProfile) -> Text:
 
 
 # === /agents run (ADR-0197 §(c)/§(f), P2) ====================================
-# A product-core BUILT-IN, and it has to be: ``shell.py:5404-5418`` runs
+# A product-core BUILT-IN, and it has to be: ``shell.py:5450-5464`` runs
 # ``match_command`` (built-ins) first and only falls through to
 # ``dispatch.try_execute`` when no built-in claims the word, while
 # ``extensions/command_dispatch.py:76-85`` splits an extension command on the
@@ -1134,7 +1141,7 @@ async def _confirm_project_agent_for_run(
     is not: ``_confirm_project_agent`` drives a dedicated one-shot
     ``prompt_toolkit.Application`` built for the pre-``run_tui`` window, which
     cannot run while the REPL's own Application is live. This uses the extension
-    UI seam instead — ``shell.py:4151`` binds the real TUI context onto
+    UI seam instead — ``shell.py:4197`` binds the real TUI context onto
     ``harness.runtime`` and re-binds it on every rebuild (``:3191``), so the
     modal here is the same surface the permission dialog uses.
 
@@ -1279,7 +1286,7 @@ def _render_subagent_result(result: SubagentResult) -> list[RenderableType]:
     usage = result.usage
     grid = Table.grid(padding=(0, 2))
     grid.add_column(style="bold cyan", no_wrap=True)
-    grid.add_column(style="white")
+    grid.add_column(style="white", overflow="fold")
     grid.add_row("status", Text(_sanitize_child_field(result.status)))
     # WHICH MODEL THE CHILD ACTUALLY RAN (``SubagentResult.model``, read off its
     # own ``message_end``). Surfaced here so the substitution a profile with no
@@ -1342,14 +1349,18 @@ def _render_subagent_result(result: SubagentResult) -> list[RenderableType]:
 
 
 async def _agents_handler(ctx: CommandContext, args: str) -> None:
-    """``/agents [list | show <name> | use <name> | use --none]`` (ADR-0196).
+    """``/agents [list | show <name> | use [<name>] | default | run <name> <task>]`` (ADR-0196).
 
     - no arg — the on/off panel where one is wired (#795, ADR-0304 D10), else ``list``.
     - ``list`` — every discoverable profile + the scan diagnostics.
     - ``show <name>`` — the parsed fields and the dry-run flags/prompt.
     - ``use <name>`` — swap the LIVE identity (prompt, skills, tools, thinking, and
       the model where its route applies or it drops one: #412), no reload, history kept.
-    - ``use --none`` — restore the launch identity (the model only on a drop, #412).
+    - ``use`` — the identity picker where one is wired, its first row the default.
+    - ``default`` — drop the profile: the launch flags with no agent profile (the
+      model only on a drop, #412). ``use --none`` and ``use --default`` are the same
+      request (:func:`agent_picker.is_default_request`); ``use default`` names a
+      profile, and its refusal is followed by the way back.
     - ``run <name> <task>`` — delegate one task to a subagent (ADR-0197, P2).
 
     Both callbacks are optional: headless tests and any host that built no
@@ -1375,24 +1386,30 @@ async def _agents_handler(ctx: CommandContext, args: str) -> None:
         await _agents_list_or_show(ctx, sub, rest)
         return
 
-    if sub == "use":
+    if sub in ("use", "default"):
+        from aelix_coding_agent.tui.agent_picker import (  # noqa: PLC0415
+            RETURN_HINT,
+            is_default_request,
+        )
+
         if ctx.use_agent is None:
             ctx.commit(Text("Agent profile switching is unavailable.", style="yellow"))
             return
-        if not rest:
-            # Deliberately NOT "clear on a bare /agents use": clearing the
-            # identity is a real change and has to be asked for by name.
-            ctx.commit(
-                Text(
-                    f"/agents use needs a profile name (or --none). {_AGENTS_USAGE}",
-                    style="yellow",
-                )
-            )
+        if sub == "default" and rest:
+            ctx.commit(Text(f"/agents default takes no name. {_AGENTS_USAGE}", style="yellow"))
             return
+        if sub == "use" and not rest:
+            await _agents_use_bare(ctx)
+            return
+        to_default = sub == "default" or is_default_request(rest)
         try:
-            status = await ctx.use_agent(None if rest == "--none" else rest)
+            status = await ctx.use_agent(None if to_default else rest)
         except Exception as exc:  # noqa: BLE001 — surface, never kill the REPL
             ctx.commit(Text(f"✖ agents use failed: {exc}", style="bold red"))
+            if rest == "default":
+                # ``use default`` reads as the way back and is a profile name
+                # to the service, whose refusal stands; the way back is said.
+                ctx.commit(Text(RETURN_HINT, style="dim"))
             return
         finally:
             # #534 — repaint the footer from the live harness on BOTH outcomes,
@@ -1409,6 +1426,10 @@ async def _agents_handler(ctx: CommandContext, args: str) -> None:
             # profile's window.
             _refresh_footer_quietly(ctx)
         ctx.commit(Text(status, style="green"))
+        if not to_default:
+            # The way back, said where the user has just left the default: it
+            # was a spelling only an error's usage line showed.
+            ctx.commit(Text(RETURN_HINT, style="dim"))
         return
 
     if sub == "run":
@@ -1416,6 +1437,32 @@ async def _agents_handler(ctx: CommandContext, args: str) -> None:
         return
 
     ctx.commit(Text(f"Unknown /agents subcommand {sub!r}. {_AGENTS_USAGE}", style="yellow"))
+
+
+async def _agents_use_bare(ctx: CommandContext) -> None:
+    """``/agents use`` with no name: the identity picker, or how to name one.
+
+    Never a silent switch: the picker's default row is a choice the user
+    makes, and where no picker is wired the line names both forms.
+    """
+
+    if ctx.agent_picker is None:
+        ctx.commit(
+            Text(
+                "/agents use needs a profile name; /agents default switches back to no agent "
+                f"profile. {_AGENTS_USAGE}",
+                style="yellow",
+            )
+        )
+        return
+    try:
+        await ctx.agent_picker()
+    except Exception as exc:  # noqa: BLE001 — surface, never kill the REPL
+        ctx.commit(Text(f"✖ /agents use failed: {exc}", style="bold red"))
+    finally:
+        # As after a typed use (#534): a switch that failed after its
+        # ``set_model`` was rolled back with no event.
+        _refresh_footer_quietly(ctx)
 
 
 async def _agents_list_or_show(ctx: CommandContext, sub: str, rest: str) -> None:
@@ -1717,8 +1764,28 @@ async def _thinking_handler(ctx: CommandContext, args: str) -> None:
     if not callable(setter):
         ctx.commit(Text("Thinking level switching is unavailable.", style="yellow"))
         return
+    # #582 — the level as a level: lower-cased, and refused when it names none.
+    # ``/thinking HIGH`` and ``/thinking hgih`` used to be handed to the setter
+    # as typed: the string went into the session as a ``thinking_level_change``
+    # and the request went out at the model's first level, usually ``off``,
+    # under a green line. pi's ``handleThinkingCommand`` refuses an unknown
+    # level the same way. A level this model does not offer (``xhigh`` where
+    # there is none) is still set and shown with the tier it is served at
+    # (#251); whether to refuse that one is #255's question, not this one's.
+    level = args.strip().lower()
+    known, offered = _thinking_levels(model)
+    if level not in known:
+        typed = safe_for_terminal(args.strip())
+        ctx.commit(
+            Text(
+                f'Unknown thinking level "{typed}". Available levels: '
+                f"{', '.join(offered) or 'none for this model'}",
+                style="yellow",
+            )
+        )
+        return
     try:
-        await setter(args)
+        await setter(level)
     except Exception as exc:  # noqa: BLE001 — surface, never kill the REPL
         ctx.commit(Text(f"✖ thinking switch failed: {exc}", style="bold red"))
         return
@@ -1726,7 +1793,24 @@ async def _thinking_handler(ctx: CommandContext, args: str) -> None:
         # #559 — the footer's ``🧠`` reads the live level, whichever way the
         # setter ended: a handler's raise comes after the level was replaced.
         _refresh_footer_quietly(ctx)
-    ctx.commit(setter_line(f"thinking → {thinking_level_display(model, args)}"))
+    ctx.commit(setter_line(f"thinking → {thinking_level_display(model, level)}"))
+
+
+def _thinking_levels(model: Any) -> tuple[frozenset[str], list[str]]:
+    """Every thinking level there is, and the ones to name as available (#582).
+
+    The second is what *model* offers, or every level when it cannot be asked
+    (no model, a test's stand-in). A model that was asked and offers none (a
+    ``thinkingLevelMap`` with every level ``null``) is named as offering none,
+    not as offering all seven.
+    """
+
+    from aelix_ai.models import EXTENDED_THINKING_LEVELS, get_supported_thinking_levels
+
+    if model is not None:
+        with contextlib.suppress(Exception):
+            return frozenset(EXTENDED_THINKING_LEVELS), list(get_supported_thinking_levels(model))
+    return frozenset(EXTENDED_THINKING_LEVELS), list(EXTENDED_THINKING_LEVELS)
 
 
 async def _expand_handler(ctx: CommandContext, args: str) -> None:
@@ -2391,7 +2475,7 @@ async def _context_handler(ctx: CommandContext, args: str) -> None:
     used = tokens if isinstance(tokens, int) else None
     table = Table.grid(padding=(0, 2))
     table.add_column(style="bold cyan", no_wrap=True)
-    table.add_column(style="white")
+    table.add_column(style="white", overflow="fold")
     table.add_row("context window", fmt(window))
     if used is not None:
         free = max(window - used, 0)
@@ -2463,7 +2547,7 @@ async def _hotkeys_handler(ctx: CommandContext, args: str) -> None:
 
     table = Table.grid(padding=(0, 2))
     table.add_column(style="bold cyan", no_wrap=True)
-    table.add_column(style="white")
+    table.add_column(style="white", overflow="fold")
     for key, desc in [*_HOTKEYS, *([_DETACH_HOTKEY] if is_active() else [])]:
         table.add_row(key, desc)
     ctx.commit(Panel(table, title="Keyboard shortcuts", box=ROUNDED, border_style="cyan"))
@@ -2514,7 +2598,7 @@ async def _session_handler(ctx: CommandContext, args: str) -> None:
 
     table = Table.grid(padding=(0, 2))
     table.add_column(style="bold cyan", no_wrap=True)
-    table.add_column(style="white")
+    table.add_column(style="white", overflow="fold")
     session = getattr(ctx.harness, "session", None)
     if session is not None:
         with contextlib.suppress(Exception):
@@ -2591,7 +2675,9 @@ BUILTIN_COMMANDS: list[BuiltinCommand] = [
     ),
     BuiltinCommand(
         "agents",
-        "Turn agent profiles on or off (Space toggles, Enter saves)",
+        # One row of /help at 80 columns, like every description here (#945):
+        # the panel, then the two forms that switch the identity and back.
+        "Agent profiles: on/off · /agents use · /agents default",
         _agents_handler,
     ),
     BuiltinCommand("hooks", "List registered hook handlers (read-only)", _hooks_handler),
@@ -2714,8 +2800,8 @@ _MID_TURN_REFUSED: dict[str, str] = {
 def mid_turn_refusal(command: BuiltinCommand, args: str) -> str | None:
     """#701 (ADR-0292) — ``None`` when Enter runs *command* now, mid-turn; else why not.
 
-    ``/name`` with text writes the session file, and ``/agents use`` / ``run``
-    swap the profile or start a delegation: only their read-only forms run.
+    ``/name`` with text writes the session file, and ``/agents use`` / ``default``
+    / ``run`` swap the profile or start a delegation: only their read-only forms run.
     A built-in in neither table is refused, so a new command has to be placed.
     """
 

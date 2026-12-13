@@ -158,7 +158,7 @@ def test_recovered_provider_error_does_not_become_the_answer() -> None:
     ``ok=True status='ok'`` with ``summary="Error code: 429 …"`` and the real
     answer stranded in ``details``. ``render_subagent_result`` renders only
     ``summary``, so the PARENT MODEL received the error string as the child's
-    work — and because ``ok`` was True, ``_run_chain`` (``batch.py:388``) did not
+    work — and because ``ok`` was True, ``_run_chain`` (``batch.py:395``) did not
     break and propagated it to the next step as ``{previous}``.
     """
 

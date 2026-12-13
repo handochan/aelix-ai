@@ -693,7 +693,8 @@ The TUI accepts slash commands (type `/` to see completion). Highlights:
   when it fits and shortens it with an ellipsis otherwise.
   The built-in footer can shorten or omit the name as space runs out, as tested
   at 40, 60, 80 and 120 columns in both layouts. Use `/agents use <name>`
-  to switch profiles and `/agents use --none` to clear the active profile (#912).
+  to switch profiles and `/agents default` to go back to no agent profile;
+  `/agents use` alone opens a picker of both (#912, #945).
 
 To start a new line in the input, type `\` and press Enter. It works wherever the
 cursor is, also in the middle of a line or of a draft that already has lines: the `\`

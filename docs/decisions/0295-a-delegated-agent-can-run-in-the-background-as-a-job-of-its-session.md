@@ -1,6 +1,6 @@
 # 0295. A delegated agent can run in the background as a job of its session
 
-Status: Accepted (2026-11-08, #723). Amended 2026-11-12 (#749, #770, #769): the restored and
+Status: Accepted (2026-11-08, #723). Amended 2026-12-14 (#947, ADR-0325 D7): a call reserves `min(tasks, free)` slots; see the note of that date. Amended 2026-11-12 (#749, #770, #769): the restored and
 unresolved texts, `result`'s refusals, paging by bytes through `job(action="result")`, a
 background agent's result written to a 0600 file beside its child session and read from there once
 the job service lets the job go; see the note of that date. Amended 2026-11-12 (#782): a lone
@@ -718,3 +718,12 @@ lone surrogate in a tool result. #791 fixed that: `_anthropic_transforms.py` now
 half in tool results, user and assistant text, the system prompt, thinking and tool-call
 arguments, and `tests/providers/test_anthropic_lone_surrogates_791.py` shows each request reach
 the transport. ADR-0048's 2026-11-25 note has the details.
+
+## Note (2026-12-14, #947, ADR-0325 D7)
+
+§3's `F = min(MAX_CONCURRENCY = 4, tasks, free[, total free])` is now `F = min(tasks, free[, total
+free])`. What is free is bounded by `backgroundJobs.limits.agents`, so at that setting's default of
+4 the number is the one §3 gives, and with the setting at 8 one eight-task call runs eight at once
+(measured in the #947 verify: a peak of 8 live children on the change and 4 before it). Everything
+else in §3 stands: the slots are taken before the dialog, a `spawn` and a `chain` take one, and a
+call already running keeps the slots it reserved when the setting changes under it.

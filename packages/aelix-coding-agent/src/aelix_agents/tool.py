@@ -113,13 +113,16 @@ at all, and why both halves are pinned by a test rather than by good intentions.
 MAX_PARALLEL_TASKS = 8
 """Tasks one ``agent`` call may carry (S3, and S7 clause 1).
 
-Below ``runtime.MAX_DELEGATIONS_PER_PROMPT`` (12) ON PURPOSE: a fresh prompt can
-always run one full batch and still holds four delegations, so the per-prompt
-budget can never make a legal batch unrunnable from the very first call.
+Below ``runtime.MAX_DELEGATIONS_PER_PROMPT`` (12) ON PURPOSE: at that default a
+fresh prompt can always run one full batch and still holds four delegations, so
+the per-prompt budget does not make a legal batch unrunnable from the very first
+call. Since #947 the per-prompt bound is a setting (ADR-0325): a user who puts
+``delegation.maxPerPrompt`` under 8 has chosen a bound a full batch does not
+fit, and such a call is refused whole with the room that is left.
 
 A batch above this is a malformed CALL, not a batch to be trimmed:
 :func:`parse_agent_call` raises, the extension's ``tool_call`` hook turns that
-into a blocked call the model reads (``extension.py:1450-1453``), and NO process is
+into a blocked call the model reads (``extension.py:1631-1634``), and NO process is
 created. Trimming to the first eight would silently drop work the model believes
 it delegated — the failure mode S7 clause 1 exists to forbid."""
 
@@ -278,7 +281,7 @@ AGENT_TOOL_PARAMETERS: dict[str, Any] = {
     # conditional here would be a rule enforced on some providers and silently
     # absent on others. It is enforced in ``parse_agent_call`` instead, whose
     # refusal the ``tool_call`` hook turns into a blocked call the model reads
-    # (``extension.py:1450-1453``) with no process created.
+    # (``extension.py:1631-1634``) with no process created.
     #
     # The P2 argument shape is unaffected: ``{"profile": …, "task": …}`` still
     # satisfies ``required``, ``mode`` defaults to "single", and the parse
@@ -1070,7 +1073,7 @@ def parse_agent_call(args: Mapping[str, Any], *, background: bool = False) -> Ag
 
     EVERY refusal here happens BEFORE a process exists, which is the whole point
     of validating at hook time: the ``tool_call`` hook turns an
-    :class:`AgentCallError` into a blocked call (``extension.py:1450-1453``) and
+    :class:`AgentCallError` into a blocked call (``extension.py:1631-1634``) and
     the kernel renders it as a model-readable immediate error result
     (``loop.py:634-647``). An oversize batch is therefore a refused CALL and is
     never trimmed to the first :data:`MAX_PARALLEL_TASKS` (S7 clause 1).

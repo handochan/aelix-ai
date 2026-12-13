@@ -691,7 +691,7 @@ def _extension_signpost(cwd_abs: str, active_tool_names: set[str]) -> str:
     if api:
         # THE PATTERN. The original hint was ``grep 'def register_'`` — 10 hits,
         # NONE of them the hook surface, which is spelled ``def on(...)`` (the
-        # typed overloads at ``extensions/api.py:1376-1702``). A model told
+        # typed overloads at ``extensions/api.py:1384-1710``). A model told
         # "hooks" exist and handed a grep that cannot find them invents a name.
         #
         # MIND THE PAREN. The obvious widening ``def (register_|on)\(`` is a
@@ -820,10 +820,10 @@ def _extension_signpost(cwd_abs: str, active_tool_names: set[str]) -> str:
     # exist. Made mode-agnostic: the fallback is the one thing that is always
     # correct — report the absolute path and stop.
     #
-    # MINOR 4 (truth audit): /reload does not ALWAYS re-discover. ``shell.py:5323``
+    # MINOR 4 (truth audit): /reload does not ALWAYS re-discover. ``shell.py:5369``
     # gates the factory rebuild on ``_reload_rebuild_enabled()``; with the
     # documented kill-switch ``AELIX_RELOAD_REBUILD`` set to a falsy value
-    # (0/false/no/off, ``shell.py:564-580``) /reload routes to
+    # (0/false/no/off, ``shell.py:593-609``) /reload routes to
     # ``harness.reload_resources()``, which only re-emits a resources discover
     # (``harness/core.py:4536-4543``) and never re-scans the extension dirs.
     # Measured:

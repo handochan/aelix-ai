@@ -200,9 +200,12 @@ class _Batch:
     the model addressed."""
     reservation: Any = None
     """The slots the call reserved before its dialog while background jobs are
-    on (#611 S1c): ``F = min(MAX_CONCURRENCY, tasks, free)``. Every member is
-    admitted on it and none takes another, so nothing is refused after the
-    human said yes (Codex r1 #17). ``None`` while jobs are off."""
+    on (#611 S1c): ``F = min(tasks, free)`` since #947 (ADR-0325 D7), where
+    what is free is bounded by ``backgroundJobs.limits.agents``; it was
+    ``min(MAX_CONCURRENCY, tasks, free)``, the same number at that setting's
+    default. Every member is admitted on it and none takes another, so nothing
+    is refused after the human said yes (Codex r1 #17). ``None`` while jobs
+    are off."""
     semaphore: asyncio.Semaphore | None = None
     """The call's OWN semaphore, sized to :attr:`reservation`'s ``F`` (#611 S1c,
     ADR-0199 (d) as amended): at most ``F`` members live at once, each on one of
@@ -235,7 +238,7 @@ async def run_batch(
     (``SubagentProgress`` carries no batch id — §3.6 explains why it stays that
     way). The index is available before the child's id exists, which is the
     property that makes the whole grouping design work: ``spawn_id = _new_id()``
-    is minted INSIDE ``_run`` (``runtime.py:2152``), and for members 5-8 not until
+    is minted INSIDE ``_run`` (``runtime.py:2275``), and for members 5-8 not until
     wave 2.
     """
 
@@ -295,7 +298,11 @@ async def run_batch(
 
 
 async def _run_parallel(batch: _Batch) -> tuple[list[MemberOutcome], int]:
-    """Every task at once, bounded by :data:`MAX_CONCURRENCY`. Nothing stops.
+    """Every task at once, bounded by the call's slots. Nothing stops.
+
+    The slots are the call's reservation while background jobs are on (as many
+    as its tasks, or as are free under ``backgroundJobs.limits.agents``), and
+    :data:`MAX_CONCURRENCY` while they are off.
 
     Members are INDEPENDENT, so one failing member does not cancel its siblings —
     that asymmetry with :func:`_run_chain` is deliberate and is the whole
@@ -420,7 +427,7 @@ async def _member(batch: _Batch, index: int, task: str) -> MemberOutcome:
     THE ACQUIRE IS THE ONLY ``await`` BEFORE ``spawn_granted``, AND IT IS OUTSIDE
     BOTH TOCTOU WINDOWS (S5 / dossier H12). ``_run``'s admission block —
     ``_admit_live()`` → budget check → ``+= 1`` → ``_new_id()`` → registry insert
-    (``runtime.py:2138-2152``) — contains no ``await``, so asyncio cannot interleave
+    (``runtime.py:2257-2271``) — contains no ``await``, so asyncio cannot interleave
     two members inside it. Putting the acquire anywhere inside that block would
     split it and let two members both pass ``_admit_live`` before either
     registered. It is here, one frame above, where the only thing it orders is how
@@ -436,10 +443,10 @@ async def _member(batch: _Batch, index: int, task: str) -> MemberOutcome:
 
     # WHETHER A CHILD ROW EVER EXISTED, observed rather than inferred. ``_run``
     # publishes a first snapshot IMMEDIATELY after the registry insert
-    # (``runtime.py:2214``) and every refusal that precedes the insert —
+    # (``runtime.py:2337``) and every refusal that precedes the insert —
     # ``_admit_live``, the per-prompt budget, a resume refused at its limits
     # (#610), a non-consented grant — returns BEFORE it
-    # (``runtime.py:2065-2122``). So "this tap fired at least once" is
+    # (``runtime.py:2184-2241``). So "this tap fired at least once" is
     # exactly "a delegation was admitted", which is the fact
     # ``aggregate.MemberOutcome`` needs.
     #
@@ -450,7 +457,7 @@ async def _member(batch: _Batch, index: int, task: str) -> MemberOutcome:
 
     def _tap(progress: SubagentProgress) -> None:
         nonlocal admitted
-        # Set FIRST. ``_publish`` swallows a tap's exception (``runtime.py:2745-2746``),
+        # Set FIRST. ``_publish`` swallows a tap's exception (``runtime.py:2868-2869``),
         # so a raising subscriber must not be able to lose the observation.
         admitted = True
         if batch.on_event is not None:
@@ -510,10 +517,10 @@ def _live_floor(batch: _Batch) -> PermissionMode | None:
     """The §3.9 floor: ``None`` unless the PARENT TIGHTENED since the batch began.
 
     The problem this closes. ``_host_posture()`` is a live getter
-    (``extension.py:844-850``) but it is read exactly ONCE per call, inside
-    ``_grant_for`` (``extension.py:1751``), and baked into ``grant.mode``, which
+    (``extension.py:1025-1031``) but it is read exactly ONCE per call, inside
+    ``_grant_for`` (``extension.py:1937``), and baked into ``grant.mode``, which
     becomes every member's ``SpawnPlan.permission_mode``
-    (``runtime.py:2214``). Meanwhile shift+tab stays live during a running
+    (``runtime.py:2337``). Meanwhile shift+tab stays live during a running
     turn — its binding is gated only on ``Condition(lambda:
     self._input_has_focus() and not self.is_modal_open())``
     (``chrome.py:1657-1660``), and the input window holds focus while a turn runs;
@@ -573,7 +580,7 @@ def _live_floor(batch: _Batch) -> PermissionMode | None:
 
     EITHER signal admits the floor, which makes the change monotone in the safe
     direction: it can only ADD floors, never remove one, and the floor it returns
-    is rank-MINed by ``runtime._tighten`` (``runtime.py:2979-2990``) so no member
+    is rank-MINed by ``runtime._tighten`` (``runtime.py:3102-3113``) so no member
     can ever be RAISED. Under a steady posture and a steady UI neither fires, so
     §7 invariant 1 is untouched.
 

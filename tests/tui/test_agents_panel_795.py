@@ -856,7 +856,9 @@ async def test_agents_run_of_a_profile_the_model_could_not_start_runs_after_a_no
 def test_the_description_keeps_the_panel_words() -> None:
     command = match_command("/agents", BUILTIN_COMMANDS)
     assert command is not None
-    assert command.description == ("Turn agent profiles on or off (Space toggles, Enter saves)")
+    # #945: the row also names the two forms that switch the identity and back;
+    # the keys are on the panel's own last row.
+    assert command.description == "Agent profiles: on/off · /agents use · /agents default"
 
 
 # === run_tui's wiring (ADR-0304 D11) =======================================

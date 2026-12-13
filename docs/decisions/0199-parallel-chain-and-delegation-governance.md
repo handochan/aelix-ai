@@ -4,6 +4,7 @@ Status: Accepted (2026-07-28) — owner-ratified scope (S1), owner-ratified
 topology (S3), owner-ratified UI surfaces (S10) and owner-ratified stop story
 (S11). Design record that lands with the P3 implementation (same pattern as
 ADR-0196/0197/0198).
+**Amended 2026-12-14 (ADR-0325, #947): the per-prompt bound is a setting, a session can have one, and one parallel call's width follows `backgroundJobs.limits.agents`; see the note of that date.**
 **Amended 2026-10-30 (ADR-0278, #132): S10's surfaces as DRAWN are replaced —
 every `agent` call, a single delegation included, gets the delegation panel
 (a five-row block for one child, two rows per child for two to four, one row
@@ -1575,3 +1576,17 @@ What stays open:
   (`::test_a_batchs_later_waves_take_the_grants_column_both_at_start_and_live`,
   `::test_an_ask_profiles_later_waves_lose_the_column_when_the_ui_goes`). A tighten to `plan` also
   answers an open approval request `no` (ADR-0308 D4).
+
+## Note (2026-12-14, #947, ADR-0325): the per-prompt bound is a setting, and a call's width follows the live bound
+
+- `MAX_DELEGATIONS_PER_PROMPT` (12) is now the default of `delegation.maxPerPrompt`
+  (1 to 100, global settings only), and `delegation.maxPerSession` adds a bound on
+  one session that is off by default. S6's charge is unchanged: one per child, after
+  admission, never refunded. S7's "over-limit errors, not truncation" holds for both:
+  a call over what is left is refused whole at the hook, and the text names which
+  bound it was.
+- While background jobs are on, a parallel call reserves `min(tasks, free)` slots,
+  not `min(MAX_CONCURRENCY, tasks, free)`. At the default `backgroundJobs.limits.agents`
+  of 4 that is the same number. `MAX_CONCURRENCY` still sizes the semaphore while
+  background jobs are off, where it stays `<= MAX_LIVE_CHILDREN`.
+- `MAX_PARALLEL_TASKS` (8) and the depth are not settings (ADR-0325 D9).

@@ -880,7 +880,7 @@ class EventRenderer:
         # reasoning the user just asked to hide stayed welded above the prompt.
         self._thinking_tail_shown: bool = False
         # Adaptive throttle, mirroring ``StreamRenderer``'s governor
-        # (tui/stream.py:214-217). ``_THINKING_TAIL_MIN_DELAY`` is a FLOOR, not the
+        # (tui/stream.py:364-367). ``_THINKING_TAIL_MIN_DELAY`` is a FLOOR, not the
         # interval: if a push ever gets expensive the gap widens with it, so the
         # renderer can never spend an unbounded share of the turn inside its own
         # repaint. Reset per block, like ``_thinking_tail_when``.
@@ -1477,7 +1477,7 @@ class EventRenderer:
             return
         if self._text_stream is not None:
             # The answer owns the live window once it starts streaming, and both
-            # write the same last-writer-wins sink (shell.py:4983). A provider
+            # write the same last-writer-wins sink (shell.py:5029). A provider
             # that resumes reasoning after answer text — openai-completions
             # replays it on the same content_index — would otherwise flip the
             # window between the answer being typed and a reasoning fragment.
@@ -1499,7 +1499,7 @@ class EventRenderer:
         started = self._time()
         lines = plain_lines(self._thinking_tail_source(width), width, style="dim italic")
         render_time = self._time() - started
-        # The governor ``StreamRenderer`` has had since 6h₂₄ (tui/stream.py:214-217):
+        # The governor ``StreamRenderer`` has had since 6h₂₄ (tui/stream.py:364-367):
         # hold the gap at ten times the render it just paid for. With the slice
         # above this should never leave the floor — which is the point. It is the
         # backstop that keeps ANY future renderer that is not O(1) in block size

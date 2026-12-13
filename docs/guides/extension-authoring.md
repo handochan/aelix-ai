@@ -179,7 +179,7 @@ The handle exposes more than tools and commands. The most useful members:
 | ----------------------------------- | -------------------------------------------------------- |
 | `register_tool(tool)`               | Register an `AgentTool`.                                 |
 | `register_command(name, *, handler, description=None)` | Register a slash command.             |
-| `register_setting(name, *, label, get_value, set_value, description="")` | Contribute an extension-owned global boolean toggle to `/settings`. |
+| `register_setting(name, *, label, get_value, set_value, description="", kind="bool", minimum=None, maximum=None)` | Contribute an extension-owned global row to `/settings`. |
 | `register_provider(name, config)` / `unregister_provider(name)` | Register / drop a model provider. A `config.models` map surfaces in `/model` (once a credential is stored) and is selectable at launch — `--model <name>/<id>` or `--provider <name> --model <id>`. |
 | `register_login_provider(provider)` / `unregister_login_provider(id)` | Add / drop a custom `/login` method with your own credential flow (see [extension-providers.md](extension-providers.md#custom-providers-with-their-own-login-method)). |
 | `register_api_adapter(api, stream_fn)` / `unregister_api_adapter(api)` | Register a custom wire-protocol adapter for an endpoint config can't express (see [extension-providers.md](extension-providers.md#when-config-isnt-enough--a-custom-wire-adapter)). |
@@ -249,7 +249,7 @@ a registration made in `setup()` reaches the running agent, not just a store:
 | ------- | ------ | -------------------------- |
 | `register_tool` | Live | Refreshes the harness tool registry and auto-activates the tool. |
 | `register_command` | Live in **both** the TUI and RPC | The TUI resolves it through `CommandDispatchService` after built-ins; RPC clients send `{"id":"1","type":"get_commands"}` and read `data.commands`. Execute it with the `aelix_control` method `commands/run` on hosts that advertise that method. |
-| `register_setting` | Live in the TUI | `/settings` reads current runner contributions each time it opens/reopens. The getter reads the owner's persisted value; the setter can be synchronous or async and completes before the menu reports success. |
+| `register_setting` | Live in the TUI | `/settings` reads current runner contributions each time it opens/reopens. The getter reads the owner's persisted value; the setter may be sync or async and completes before the menu reports success. |
 | `register_provider` / `unregister_provider` | Live | `setup()` registrations bind before launch lookup and replay on rebuilds (ADR-0249). Late registrations reach the registry but cannot claim a pending launch. See [Launch and rebuilds](extension-providers.md#launch-and-rebuilds) and [ownership notes](extension-providers.md#custom-providers-with-their-own-login-method). |
 | `register_login_provider` | Live (interactive TTY only) | The `/login` wizard reads the registry to build its method list. Not available under `--print` / `--mode json` / `--mode rpc`, which have no wizard. |
 | `register_api_adapter` | Live, and re-applied across `/reload` | Fanned out to the process-global api registry, and replayed on every harness rebuild (the reload resets that registry). |
@@ -260,8 +260,9 @@ a registration made in `setup()` reaches the running agent, not just a store:
 
 ### Global settings toggles
 
-An extension can add a live boolean row to `/settings` without adding a field to
-the host's settings schema. Persist the global choice in your extension's
+An extension can add a live row to `/settings` without adding a field to the
+host's settings schema: a toggle, or a whole number with `kind="int"`, `minimum`
+and `maximum`. Persist the choice in your extension's
 user-owned storage and expose that same value through any slash/CLI controls:
 
 ```python
@@ -280,17 +281,16 @@ Registration calls neither callback. Opening the menu reads the current value;
 selection toggles through the owner, awaits persistence and rereads it to confirm
 the change. The desired value is the opposite of the value shown in the selected
 row; another process changing it while the menu is open cannot reverse the user's
-ON/OFF intent. Callback failure makes the row unavailable with a generic diagnostic;
-exception text is not displayed. Labels are qualified when they collide with
-built-ins or other contributions, with unique final labels. Built-in settings
-continue to use `SettingsManager` unchanged.
+intent. A number row asks for a value and hands your setter one in the range. Callback failure makes the row unavailable with a generic diagnostic;
+exception text is not displayed. Labels that collide with built-ins or
+other contributions are qualified until unique.
 
 Reload replaces the runner's contributions. Stale callbacks are rejected before
 owner invocation, including invalidation between coroutine creation and awaiting.
 An operation already running belongs to the extension: its setter must implement
-any cancellation or transactional revocation its own persistence requires.
+any cancellation or revocation its persistence requires.
 `/settings` is interactive; this API does not introduce a headless/RPC settings UI.
-This surface is an Aelix addition (ADR-0256), separate from `register_flag`.
+An Aelix addition (ADR-0256, ADR-0325), separate from `register_flag`.
 
 ### What reaches the terminal
 

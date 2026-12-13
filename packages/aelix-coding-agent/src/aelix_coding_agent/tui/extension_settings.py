@@ -39,32 +39,57 @@ def extension_settings_rows(
 
         def read(_sm: SettingsManager, contribution: RegisteredSetting = setting) -> str:
             try:
-                return _setting_on_off(contribution.get_value())
+                value = contribution.get_value()
             except Exception:
                 return "unavailable"
+            return str(value) if contribution.kind == "int" else _setting_on_off(value)
 
+        number = setting.kind == "int"
         rows.append(
             SettingsRow(
                 key=key,
                 label=label,
-                kind="bool",
+                kind="int" if number else "bool",
                 read=read,
                 help=setting.description,
                 live=True,
+                # #947 (ADR-0325): what the shell's input dialog shows, and the
+                # range the registration already holds the setter to.
+                int_range=(setting.minimum or 0, setting.maximum or 0) if number else None,
                 extension_setting=setting,
             )
         )
     return rows
 
 
+async def _apply_int(
+    row: SettingsRow, setting: RegisteredSetting, value: int | None
+) -> ApplyResult:
+    """An ``int`` row (#947, ADR-0325): hand the typed number over and say what is in force.
+
+    The value shown is the owner's own getter after the write, so a number the
+    registration brought into range, or one the owner mapped (0 for "off"), is
+    confirmed as it now stands.
+    """
+
+    if value is None:
+        return ApplyResult(kind="error", message=f"{row.label}: no value provided")
+    result = setting.set_value(value)
+    if inspect.isawaitable(result):
+        await result
+    return ApplyResult(kind="ok", message=f"{row.label} → {setting.get_value()} (global)")
+
+
 async def apply_extension_setting(
-    row: SettingsRow, *, displayed_value: str | None = None
+    row: SettingsRow, *, displayed_value: str | None = None, int_value: int | None = None
 ) -> ApplyResult:
     """Apply the user's displayed intent, await persistence and confirm the value."""
     setting = row.extension_setting
     if setting is None:
         return ApplyResult(kind="error", message="This row has no extension setting.")
     try:
+        if setting.kind == "int":
+            return await _apply_int(row, setting, int_value)
         current = setting.get_value()
         if displayed_value is None:
             desired = not current

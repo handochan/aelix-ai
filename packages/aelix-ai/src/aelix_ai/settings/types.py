@@ -237,26 +237,26 @@ PackageSource = str | PackageSourceObject
 
 
 # === Top-level `Settings` dataclass (Pi `:76-113`) ===
-# 49 optional fields — every field defaults to ``None`` so unset →
+# 50 optional fields — every field defaults to ``None`` so unset →
 # ``None`` and getters apply per-method defaults (Pi pattern). Pi's original
 # interface has 33; aelix adds a handful more (e.g. extension_sources,
 # tool_card_max_lines, render_max_width, session_dir, default_project_trust,
 # hide_compaction_summary, features, respect_gitignore, check_model_catalog) —
-# all 49 are covered by SETTINGS_PY_TO_JSON.
+# all 50 are covered by SETTINGS_PY_TO_JSON.
 # (This count has been wrong before — it read 42 while the dataclass held 41,
 # then 42 while it held 43. Re-measured 2026-09-07 under #238: 43 before this
 # field, 44 after, and ``len(SETTINGS_PY_TO_JSON)`` the same; 45 after #609's
 # ``check_model_catalog``; 46 after #722's ``background_jobs`` — but 47 were
-# there at 69e43857 when #795 recounted, 48 after its ``agents``, and 49
-# after #909 added ``completedThinkingDisplay``;
-# ``tests/core/test_agent_selection_795.py`` now recounts it.)
+# there at 69e43857 when #795 recounted, 48 after its ``agents``, 49
+# after #909 added ``completedThinkingDisplay``, and 50 after #947's
+# ``delegation``; ``tests/core/test_agent_selection_795.py`` now recounts it.)
 
 
 @dataclass
 class Settings:
     """Pi parity: ``settings-manager.ts:76-113`` ``Settings`` interface.
 
-    49 optional top-level fields (Pi's original 33 + aelix-original
+    50 optional top-level fields (Pi's original 33 + aelix-original
     additions). Defaults are applied in the per-getter methods on
     :class:`SettingsManager` (NOT here) — this dataclass is the
     structural shape only.
@@ -391,6 +391,14 @@ class Settings:
     # ``features`` is — a trusted repo must not raise its own limits — and only
     # while background jobs are active (``jobs/activation.py``).
     background_jobs: dict[str, Any] | None = None
+    # AELIX-ORIGINAL (#947, ADR-0325): how many delegated agents the model may
+    # start, ``{"maxPerPrompt": int, "maxPerSession": int | null}``. A plain
+    # dict for the reason ``background_jobs`` is one: the keys, their defaults
+    # and their ranges belong to the ``aelix_agents`` extension
+    # (``aelix_agents/limits.py``), which validates what it reads. Read from
+    # the GLOBAL scope only (``SettingsManager.get_delegation_settings``): a
+    # trusted repo must not raise its own limits.
+    delegation: dict[str, Any] | None = None
 
 
 SettingsScope = Literal["global", "project"]
@@ -473,6 +481,8 @@ SETTINGS_PY_TO_JSON: Final[dict[str, str]] = {
     "features": "features",
     # Aelix-original (#722, ADR-0293): a plain dict, see the field.
     "background_jobs": "backgroundJobs",
+    # Aelix-original (#947, ADR-0325): a plain dict, see the field.
+    "delegation": "delegation",
 }
 
 

@@ -1,6 +1,6 @@
 # 0196. Agent-profile format & single-agent invoke (P1)
 
-Status: Accepted (2026-07-19) — owner-ratified architecture. Design record that
+Status: Accepted (2026-07-19) — owner-ratified architecture. Amended 2026-12-14 (#945, #400): `/agents default` and a picker under a bare `/agents use` drop the profile, and an unquoted `thinking: off` is `off`; see the note of that date. Design record that
 lands with the P1 implementation (same pattern as ADR-0186/0187/0188/0189).
 Amended 2026-10-28 (ADR-0276, #604): `timeout_ms` is parsed only to warn that it is
 ignored — a delegation has no time limit — and a bad value no longer drops the
@@ -917,3 +917,37 @@ live tool set, as the rebuilder's is.
   opener lists, as before (`-p` and RPC dispatch no slash command). `/agents list` gains an `ON` column and an identity line, and `/agents show` the rows
   `delegation` and `agents`, from `CommandContext.agent_delegation`
   (`tests/tui/test_agents_panel_795.py`).
+
+## Note (2026-12-14, #945, #400)
+
+**#945 — the way back from a profile is offered.** `/agents use --none` was the only
+spelling, and only an error's usage line showed it. Now:
+
+- `/agents default` drops the profile: the launch flags with no agent profile, which
+  is what `--none` restored. `/agents use --none` and `/agents use --default` are the
+  same request. For a session launched with `--agent x` that is not x: the default is
+  no profile, and the texts say "no agent profile", not "the identity the session
+  started with".
+- `/agents use default` is NOT a spelling of it. It names a profile, like any other
+  word, and when the service refuses it the way back is printed under the refusal.
+  A first shape of this change read it as the default whenever no listed profile had
+  that name, and a project profile called `default` in an untrusted folder then
+  cleared the identity where the service says the folder is not trusted (Codex
+  review).
+- A bare `/agents use` opens a picker where the TUI wired one: "default (no agent
+  profile)" first, then every discovered profile, `✱` on the one in force, and the
+  identity in force in the title (one taken with `--agent-file` from outside the
+  profile folders has no row). Esc changes nothing, and the default row while no
+  profile is in force changes nothing and says so. With no picker (a headless
+  context) the line names both forms and still never switches: the rule of this ADR
+  that clearing the identity has to be asked for stands.
+- A switch to a profile is followed by one dim line naming `/agents default`.
+- `/help`'s row for `/agents` names `use` and `default`.
+
+`AgentProfileService.use(None)` and what it restores (#412) are unchanged, and so is
+RPC `agents/use` with `--none`. Tests: `tests/tui/test_agent_picker_945.py`.
+
+**#400 — `thinking: off` unquoted.** YAML 1.1 reads it as the boolean False, and the
+profile was refused with "got False". A False under `thinking` is now `off`. A True
+(`on`, `yes`) names no level and is still refused
+(`tests/agents/test_thinking_off_unquoted_400.py`).

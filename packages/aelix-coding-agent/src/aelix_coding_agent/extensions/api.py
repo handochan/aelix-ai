@@ -54,7 +54,7 @@ import subprocess
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol, overload
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, overload
 
 from aelix_agent_core.contracts import PluginManifest
 from aelix_agent_core.harness.hooks import (
@@ -919,13 +919,21 @@ class ExtensionShortcut:
 
 @dataclass(frozen=True)
 class RegisteredSetting:
-    """A live boolean setting owned and persisted by an extension."""
+    """A live setting owned and persisted by an extension: a toggle, or a whole number.
+
+    ``kind`` is ``"bool"`` (ADR-0256) or ``"int"`` (#947, ADR-0325). An ``int``
+    setting carries the smallest and largest value its row takes; its getter
+    answers an ``int`` and its setter is given one inside that range.
+    """
 
     name: str
     label: str
-    get_value: Callable[[], bool]
-    set_value: Callable[[bool], None | Awaitable[None]]
+    get_value: Callable[[], Any]
+    set_value: Callable[[Any], None | Awaitable[None]]
     description: str = ""
+    kind: str = "bool"
+    minimum: int | None = None
+    maximum: int | None = None
 
 
 @dataclass(frozen=True)
@@ -1891,11 +1899,20 @@ class ExtensionAPI:
         name: str,
         *,
         label: str,
-        get_value: Callable[[], bool],
-        set_value: Callable[[bool], None | Awaitable[None]],
+        get_value: Callable[[], Any],
+        set_value: Callable[[Any], None | Awaitable[None]],
         description: str = "",
+        kind: str = "bool",
+        minimum: int | None = None,
+        maximum: int | None = None,
     ) -> None:
-        """Contribute a live /settings toggle; its owner persists the global value.
+        """Contribute a live /settings row; its owner persists the global value.
+
+        ``kind="bool"`` (the default, ADR-0256) is a toggle: the getter answers
+        ``bool`` and the setter takes one. ``kind="int"`` (#947, ADR-0325) is a
+        whole number the user types: ``minimum`` and ``maximum`` are required,
+        the getter answers an ``int`` and the setter is given the typed number
+        brought into that range, so an owner never sees one outside it.
 
         Registration performs no getter/setter calls. Runtime guards prevent old
         contributions from running after reload; the TUI supports async setters.
@@ -1905,18 +1922,31 @@ class ExtensionAPI:
             raise ValueError("A setting needs a name, label, getter and setter.")
         if any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in name + label + description):
             raise ValueError("Setting metadata may not contain control characters.")
+        if kind not in ("bool", "int"):
+            raise ValueError("A setting's kind is 'bool' or 'int'.")
+        if kind == "int":
+            if type(minimum) is not int or type(maximum) is not int or minimum > maximum:
+                raise ValueError("An int setting needs integer minimum <= maximum.")
+        elif minimum is not None or maximum is not None:
+            raise ValueError("Only an int setting takes minimum and maximum.")
+        expected: type = int if kind == "int" else bool
+        noun = "an int" if kind == "int" else "bool"
+        # Narrowed once here: the check above held both to ``int`` for an int row.
+        low, high = cast("tuple[int, int]", (minimum, maximum)) if kind == "int" else (0, 0)
 
-        def checked_get() -> bool:
+        def checked_get() -> Any:
             self._runtime.assert_active()
             value = get_value()
-            if type(value) is not bool:
-                raise TypeError("A setting getter must return bool.")
+            if type(value) is not expected:
+                raise TypeError(f"A setting getter must return {noun}.")
             return value
 
-        async def checked_set(value: bool) -> None:
+        async def checked_set(value: Any) -> None:
             self._runtime.assert_active()
-            if type(value) is not bool:
-                raise TypeError("A setting setter needs bool.")
+            if type(value) is not expected:
+                raise TypeError(f"A setting setter needs {noun}.")
+            if kind == "int":
+                value = max(low, min(value, high))
             result = set_value(value)
             if inspect.isawaitable(result):
                 await result
@@ -1928,6 +1958,9 @@ class ExtensionAPI:
             get_value=checked_get,
             set_value=checked_set,
             description=description,
+            kind=kind,
+            minimum=minimum,
+            maximum=maximum,
         )
 
     def register_shortcut(
