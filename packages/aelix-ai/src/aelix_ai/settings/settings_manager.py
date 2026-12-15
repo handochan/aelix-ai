@@ -77,6 +77,7 @@ from aelix_ai.settings.types import (
     PackageSource,
     PackageSourceObject,
     ProviderRetrySettings,
+    ResumeTranscript,
     RetrySettings,
     Settings,
     SettingsError,
@@ -1948,6 +1949,25 @@ class SettingsManager:
         """Save the TUI display preference in global settings."""
         self._global_settings.completed_thinking_display = display
         self._mark_modified("completed_thinking_display")
+        self._save()
+
+    # --- resumeTranscript (Aelix-original, #951 / ADR-0328, TUI display) ---
+    def get_resume_transcript(self) -> ResumeTranscript:
+        """What a resumed session paints: ``"recent"`` (default) or ``"all"``.
+
+        Any other stored value reads as the default, as
+        :meth:`get_completed_thinking_display` reads its own.
+        """
+
+        if self._settings.resume_transcript == "all":
+            return "all"
+        return "recent"
+
+    def set_resume_transcript(self, value: ResumeTranscript) -> None:
+        """Persist what a resumed session paints (GLOBAL scope)."""
+
+        self._global_settings.resume_transcript = value
+        self._mark_modified("resume_transcript")
         self._save()
 
     # --- hideCompactionSummary (Aelix-original, TUI display gate) ---

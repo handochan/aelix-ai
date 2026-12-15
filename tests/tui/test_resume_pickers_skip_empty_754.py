@@ -246,7 +246,7 @@ async def _drive_resume(
 
     seen: dict[str, Any] = {}
 
-    async def _spy(self, title, options, opts=None, detail=None, initial_index=0, own=False):  # type: ignore[no-untyped-def]
+    async def _spy(self, title, options, opts=None, detail=None, initial_index=0, own=False, **_kw):  # type: ignore[no-untyped-def]
         seen["options"] = list(options)
         seen["initial_index"] = initial_index
         return options[initial_index]
@@ -345,6 +345,10 @@ async def test_each_listed_file_is_decoded_once_by_each_picker(
     and nothing else did; this fails there only on the ``-r`` row count, since
     the empty file is listed too (4 rows, not 3). The issue measured 1238 ms
     for the labels of 100 near-1 MiB files and 1238 ms for the check alone.
+
+    #951: the first picker's reads go into the folder's cache
+    (``cli/session_index``), so the second picker, over the same unchanged
+    files, decodes none of them.
     """
 
     repo, cwd, paths = await _folder(
@@ -358,7 +362,7 @@ async def test_each_listed_file_is_decoded_once_by_each_picker(
     counts.clear()
     seen, _, _ = await _drive_resume(monkeypatch, repo, cwd, paths[-1])
     assert len(seen["options"]) == 3, seen
-    assert {p: counts.get(p, 0) for p in paths[:3]} == {p: 1 for p in paths[:3]}, counts
+    assert {p: counts.get(p, 0) for p in paths[:3]} == {p: 0 for p in paths[:3]}, counts
 
 
 async def test_a_name_saved_after_the_filter_read_still_labels_the_row(tmp_path: Path) -> None:
@@ -438,6 +442,12 @@ async def test_a_name_saved_while_the_filter_reads_still_labels_the_row(
     """
 
     meta, path, _ = await _named(tmp_path)
+    # #951: ``_named``'s listing cached this file's facts, and an unchanged file
+    # is answered from that cache without a read. The race is about a read, so
+    # the cache goes first.
+    from aelix_coding_agent.cli.session_index import CACHE_NAME
+
+    (path.parent / CACHE_NAME).unlink()
     real = JsonlSessionRepo._read_conversation
 
     def _read_then_rename(file: Path) -> Any:

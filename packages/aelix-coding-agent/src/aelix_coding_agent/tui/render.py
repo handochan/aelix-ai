@@ -1477,7 +1477,7 @@ class EventRenderer:
             return
         if self._text_stream is not None:
             # The answer owns the live window once it starts streaming, and both
-            # write the same last-writer-wins sink (shell.py:5029). A provider
+            # write the same last-writer-wins sink (shell.py:5047). A provider
             # that resumes reasoning after answer text — openai-completions
             # replays it on the same content_index — would otherwise flip the
             # window between the answer being typed and a reasoning fragment.
@@ -1755,7 +1755,7 @@ class EventRenderer:
         self._expand_seq = 0
         self._thinking_committed.clear()
 
-    def replay(self, messages: list[Any]) -> None:
+    def replay(self, messages: list[Any], *, one_commit: bool = False) -> None:
         """Re-render a loaded session's static messages into scrollback.
 
         pi ``renderCurrentSessionState`` parity (Sprint 6h₁₄b, ADR-0122): used by
@@ -1795,9 +1795,36 @@ class EventRenderer:
         Static (no streaming) — never opens a text-stream window. Each message:
         user → ``» {text}``; assistant → thinking (dim italic) + text + ``●``
         tool-call headers + a terminal-error line; toolResult → the result card.
+
+        #951 — ``one_commit=True`` collects the blocks and commits them as one
+        :class:`~rich.console.Group`, so the chrome prints the call's repaint
+        with one ``Console.print``, one terminal write on POSIX. Every block
+        used to be committed on its own, and the chrome printed each with its
+        own write: measured on 45a7753e, 4,854 ``TextIOWrapper.write`` calls for
+        the startup repaint of a 3,200-entry session (cProfile, the lead's
+        ``time_tui.py`` driver). A ``Group`` prints the rows its blocks print
+        one by one (``tests/tui/test_bounded_resume_951.py``). The transcript
+        repaints pass it (``tui/transcript_view.py``); the default keeps one
+        commit per block, which is what the replay tests read.
         """
 
         self._finalize_text()  # belt-and-braces: no open stream during replay
+        if not one_commit:
+            self._replay_blocks(messages)
+            return
+        commit = self._commit
+        blocks: list[Any] = []
+        self._commit = blocks.append
+        try:
+            self._replay_blocks(messages)
+        finally:
+            self._commit = commit
+        if blocks:
+            commit(blocks[0] if len(blocks) == 1 else Group(*blocks))
+
+    def _replay_blocks(self, messages: list[Any]) -> None:
+        """:meth:`replay`'s walk: each message's blocks, through ``self._commit``."""
+
         # Resolved ONCE for the whole replay: ``_width_of`` does a live ioctl
         # per call (issue #166), so reading it per block would lay block 3 out
         # at a different measure than block 1 if the terminal were resized

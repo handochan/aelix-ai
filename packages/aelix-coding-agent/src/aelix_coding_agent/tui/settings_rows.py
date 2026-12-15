@@ -43,7 +43,8 @@ PULL — nothing is mirrored: the consumer holds a callable onto the getter and
 re-reads it on every use, so the persist half IS the live half.
 ``_apply_live_setting`` carries an explicit pass-only branch so the absence of a
 mirror reads as a decision, not an omission.
-  PULL keys: respect_gitignore, enable_skill_commands, check_model_catalog
+  PULL keys: respect_gitignore, enable_skill_commands, check_model_catalog,
+  resume_transcript
 
 These helpers own the persist half + the canonical cycle orderings + the
 human-readable labels under both mechanisms.
@@ -107,7 +108,7 @@ class SettingsRow:
         rows, see the module docstring), or the consumer holds a callable onto the
         getter and re-reads it on every use so nothing is mirrored (the PULL rows:
         ``respect_gitignore`` #238, ``enable_skill_commands`` #244,
-        ``check_model_catalog`` #609). ``False`` =
+        ``check_model_catalog`` #609, ``resume_transcript`` #951). ``False`` =
         persist-only. Note that ``live=False`` does NOT imply "applies next
         launch" — for the ten inert rows (#111 B-11, #84) nothing reads the value
         at any point, and it also does not imply INERT: ``features_agents`` is
@@ -226,6 +227,16 @@ def build_settings_rows(sm: SettingsManager) -> list[SettingsRow]:
             help="Keep completed thinking in full or fold it into an /expand line.",
             live=True,
             choices=("full", "collapsed"),
+        ),
+        SettingsRow(
+            # #951 (ADR-0328) — PULL: every transcript repaint reads the getter.
+            key="resume_transcript",
+            label="Resumed transcript",
+            kind="enum",
+            read=lambda s: s.get_resume_transcript(),
+            help="A resumed session repaints its recent messages or all of them.",
+            live=True,
+            choices=("recent", "all"),
         ),
         SettingsRow(
             key="respect_gitignore",
@@ -720,6 +731,7 @@ _ENUM_SETTERS: dict[str, str] = {
     "follow_up_mode": "set_follow_up_mode",
     "double_escape_action": "set_double_escape_action",
     "tree_filter_mode": "set_tree_filter_mode",
+    "resume_transcript": "set_resume_transcript",
 }
 _INT_SETTERS: dict[str, str] = {
     "autocomplete_max_visible": "set_autocomplete_max_visible",

@@ -232,8 +232,17 @@ async def render_shell_to_screen(
         enable_cpr=True,
     )
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        # TRUECOLOR, NOT DETECTED. Rich memoises a style's SGR on the style
+        # object without keying it on the colour system (``tui/render.py`` above
+        # ``_USER_ECHO_STYLE``), so the first console in a process to render a
+        # style decides its bytes for every later one. Detected from a pytest
+        # environment this console was 16-colour, and a test run before
+        # ``test_run_tui_smoke``'s echo-bar test (which reads truecolor cells
+        # back) failed it: measured with ``test_startup_replay.py`` (on
+        # 45a7753e too) and ``test_bounded_resume_951.py`` placed first (#951).
+        # Every caller of this helper reads the grid's text, not its colours.
         chrome = AelixChrome(
-            console=Console(file=capture, force_terminal=True, width=cols),
+            console=Console(file=capture, force_terminal=True, width=cols, color_system="truecolor"),
             pt_input=pipe,
             pt_output=output,
             time_fn=time_fn,

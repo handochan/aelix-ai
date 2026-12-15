@@ -74,6 +74,8 @@ def test_every_builtin_is_placed() -> None:
         ("/import x.jsonl", False),
         ("/compact", False),
         ("/clear", False),
+        ("/history", False),  # #951: it repaints the screen the answer is written to
+        ("/history all", False),
         ("/login", False),
         ("/logout", False),
         ("/extension", False),
@@ -87,6 +89,12 @@ def test_mid_turn_refusal(line: str, runs: bool) -> None:
     assert command is not None
     args = line.split(maxsplit=1)[1] if " " in line else ""
     assert (mid_turn_refusal(command, args) is None) is runs
+
+
+def test_history_says_why_it_waits_for_the_turn() -> None:
+    command = match_command("/history", BUILTIN_COMMANDS)
+    assert command is not None
+    assert mid_turn_refusal(command, "") == "it clears the screen the answer is being written to"
 
 
 # --- the chrome asks before it steers ------------------------------------------------

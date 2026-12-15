@@ -313,6 +313,7 @@ def test_sprint_a_registry_set() -> None:
         "export",
         "copy",
         "resume",
+        "history",
         "new",
         "import",
         "fork",
@@ -325,7 +326,7 @@ def test_sprint_a_registry_set() -> None:
     for required in (
         "help", "thinking", "expand", "export", "resume", "hotkeys", "new",
         "session", "name", "copy", "settings", "scoped-models", "statusline",
-        "import", "fork", "clone", "tree", "hooks", "mcp", "context",
+        "import", "fork", "clone", "tree", "hooks", "mcp", "context", "history",
         "login", "logout", "stats", "extension",
     ):
         assert by_name[required].handler is not None
@@ -682,6 +683,27 @@ def test_clear_calls_chrome_clear() -> None:
     committed: list[object] = []
     _run("clear", _ctx(_SwitchHarness(), committed, chrome=chrome), "")
     assert chrome.cleared == 1
+
+
+def test_a_failed_clear_does_not_mark_the_screen_empty() -> None:
+    """#951 verify r2 F3 (cm2): a ``/clear`` whose chrome raised leaves the
+    transcript as it was on screen, so ``/history`` does not paint it again."""
+
+    class _FailingChrome:
+        def clear(self) -> None:
+            raise OSError("terminal gone")
+
+    cleared: list[bool] = []
+
+    async def transcript_cleared() -> None:
+        cleared.append(True)
+
+    committed: list[object] = []
+    ctx = _ctx(_SwitchHarness(), committed, chrome=_FailingChrome())
+    ctx.transcript_cleared = transcript_cleared
+    _run("clear", ctx, "")
+    assert any("clear failed: terminal gone" in _render(c) for c in committed)
+    assert cleared == []
 
 
 def test_clear_degrades_when_unavailable() -> None:

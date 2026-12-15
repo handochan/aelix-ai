@@ -68,6 +68,11 @@ TreeFilterMode = Literal[
 ]
 TransportSetting = Literal["auto", "sse", "websocket"]
 CompletedThinkingDisplay = Literal["full", "collapsed"]
+ResumeTranscript = Literal["recent", "all"]
+"""``resumeTranscript`` (#951, ADR-0328): what a resumed session paints in the
+TUI — ``"recent"`` (default) the last messages of the active branch since the
+last compaction, ``"all"`` every one of them. Display only: the model's context
+is the same either way."""
 
 
 # === 11 nested types (Pi `settings-manager.ts:8-74`) ===
@@ -237,26 +242,27 @@ PackageSource = str | PackageSourceObject
 
 
 # === Top-level `Settings` dataclass (Pi `:76-113`) ===
-# 50 optional fields — every field defaults to ``None`` so unset →
+# 51 optional fields — every field defaults to ``None`` so unset →
 # ``None`` and getters apply per-method defaults (Pi pattern). Pi's original
 # interface has 33; aelix adds a handful more (e.g. extension_sources,
 # tool_card_max_lines, render_max_width, session_dir, default_project_trust,
 # hide_compaction_summary, features, respect_gitignore, check_model_catalog) —
-# all 50 are covered by SETTINGS_PY_TO_JSON.
+# all 51 are covered by SETTINGS_PY_TO_JSON.
 # (This count has been wrong before — it read 42 while the dataclass held 41,
 # then 42 while it held 43. Re-measured 2026-09-07 under #238: 43 before this
 # field, 44 after, and ``len(SETTINGS_PY_TO_JSON)`` the same; 45 after #609's
 # ``check_model_catalog``; 46 after #722's ``background_jobs`` — but 47 were
 # there at 69e43857 when #795 recounted, 48 after its ``agents``, 49
-# after #909 added ``completedThinkingDisplay``, and 50 after #947's
-# ``delegation``; ``tests/core/test_agent_selection_795.py`` now recounts it.)
+# after #909 added ``completedThinkingDisplay``, 50 after #947's
+# ``delegation``, and 51 after #951's ``resumeTranscript``;
+# ``tests/core/test_agent_selection_795.py`` now recounts it.)
 
 
 @dataclass
 class Settings:
     """Pi parity: ``settings-manager.ts:76-113`` ``Settings`` interface.
 
-    50 optional top-level fields (Pi's original 33 + aelix-original
+    51 optional top-level fields (Pi's original 33 + aelix-original
     additions). Defaults are applied in the per-getter methods on
     :class:`SettingsManager` (NOT here) — this dataclass is the
     structural shape only.
@@ -309,7 +315,7 @@ class Settings:
     # ported. Aelix has no telemetry sink of any kind, so carrying the key
     # advertised a capability that does not exist. An existing settings.json
     # containing ``enableInstallTelemetry`` still loads unchanged: unknown JSON
-    # keys are dropped by ``_json_dict_to_settings`` (settings_manager.py:111)
+    # keys are dropped by ``_json_dict_to_settings`` (settings_manager.py:112)
     # and left untouched on disk by the merge-based persist path
     # (``_persist_scoped_settings``).
     packages: list[PackageSource] | None = None
@@ -368,6 +374,10 @@ class Settings:
     # stays in the LLM context (this only gates DISPLAY). Default applied in the
     # getter (False = visible, matching prior behavior).
     hide_compaction_summary: bool | None = None
+    # Aelix-original (#951, ADR-0328): what a resumed session paints in the TUI,
+    # ``"recent"`` (the default, applied in the getter) or ``"all"``. Gates
+    # DISPLAY only; the model's context is the whole branch either way.
+    resume_transcript: ResumeTranscript | None = None
     # Aelix-original (#76, ADR-0192): default-catalog opt-out tombstone — the
     # list of normalized default-catalog URL identities the user has suppressed
     # via ``source remove``. GLOBAL-only (a project must not silently opt a user
@@ -473,10 +483,11 @@ SETTINGS_PY_TO_JSON: Final[dict[str, str]] = {
     "session_dir": "sessionDir",
     "default_project_trust": "defaultProjectTrust",
     "hide_compaction_summary": "hideCompactionSummary",
+    "resume_transcript": "resumeTranscript",
     "suppressed_default_catalogs": "suppressedDefaultCatalogs",
     # Aelix-original (ADR-0197): already a single lowercase word, so the
     # camelCase boundary is an identity mapping — it still MUST be listed here,
-    # because ``_json_dict_to_settings`` (settings_manager.py:111) drops any JSON
+    # because ``_json_dict_to_settings`` (settings_manager.py:112) drops any JSON
     # key absent from this table SILENTLY.
     "features": "features",
     # Aelix-original (#722, ADR-0293): a plain dict, see the field.
@@ -595,6 +606,7 @@ __all__ = [
     "CompactionSettings",
     "CompletedThinkingDisplay",
     "DefaultProjectTrust",
+    "ResumeTranscript",
     "DoubleEscapeAction",
     "ExtensionSourceObject",
     "FeaturesSettings",

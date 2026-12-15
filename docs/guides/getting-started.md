@@ -568,7 +568,7 @@ aelix @path/to/file.py "explain this"   # inline a file into the first message
 
 Run `aelix --help` for the complete, authoritative list.
 
-Root commands use `aelix [--offline ...] <extension|docs|status|update> [arguments]`.
+Root commands use `aelix [--offline ...] <extension|docs|status|update|sessions> [arguments]`.
 Only `--offline` may go before the command; other launch options cause exit 2
 instead of starting an agent session. For example:
 
@@ -680,7 +680,8 @@ The TUI accepts slash commands (type `/` to see completion). Highlights:
   `/skill:<name>` and a prompt template as `/<name>`; the `/` menu lists both
   (typing a skill's name alone finds it too). See
   [skills-and-prompts](skills-and-prompts.md).
-- `/resume` — switch to another session.
+- `/resume` — switch to another session. A long one opens on its last 100
+  messages; `/history` shows earlier ones. See [sessions](sessions.md).
 - `/name <text>` (or `/rename <text>`) — set the current session name. Both
   `/resume` and `aelix --resume` show the latest saved name and can fall back to
   a prompt from the session file. Damaged records are skipped with the
