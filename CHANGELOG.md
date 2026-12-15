@@ -79,6 +79,60 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
   resumes, at the model's first level, and a `defaultThinkingLevel` that is not a level
   still starts as with no default, `off` fitted to the model (the same test file, through
   `--mode rpc`).
+- **A streamed table row taller than the live window keeps its later cells, and a
+  table that fits on screen reaches the scrollback in one layout (#948,
+  ADR-0132).** While an answer streamed, the TUI committed all but its last 12
+  lines, wherever they fell. A table row taller than that (a cell of 700 unbroken
+  characters at 80 columns, or one of about 100 words) had its first lines put
+  into the scrollback before the row was complete, and the cells after it in that
+  row did not reach the screen until `/resume` drew them. A table whose header was
+  committed before its rows arrived kept the header in the layout of the first
+  rows, and a later, wider row moved every column under it. Now a table the answer
+  ends with stays in the live tail while it fits in the rows the terminal has for
+  the tail. Once a complete line follows it, its layout is final and the 12-line
+  window alone decides its commits again. A taller table is committed in whole
+  rows, never past the line where 0.1.2's window would have cut, the header alone
+  when no row fits, never the row still arriving; a single row taller than those
+  rows stays in the tail until the rows under it fill them, its newest lines on
+  screen. Measured on a 900-character cell followed by two short cells: every cell
+  once and the scrollback equal to one render of the answer, at 80 and 120 columns
+  (`tests/tui/test_stream_table_rows_948.py`); in a real pty at 80x24 and 80x16,
+  where 0.1.2 showed that row's later cells 0 times, each now shows once; and with
+  `qwen/qwen3.6-35b-a3b` on OpenRouter at 80x24, a 21-row table whose first row
+  holds a 150-word cell, each cell and row once. At every update of 325 streams of
+  tables a later row widens, at no room and rooms of 9, 12, 13, 17 and 33 rows,
+  the commits never held more lines than 0.1.2's. Answers without a table taller
+  than the window commit what they did in 0.1.2, byte for byte (420 hashes of 14
+  answers at 40, 80 and 120 columns; the 69 that differ are the three answers with
+  such a table). Not covered: rows already committed keep their layout when a
+  later, wider row arrives, which happens where a table is taller than the rows
+  the terminal has for it (in a pty at 80x16, an 11-row table's header went out
+  alone and kept an earlier layout, as in 0.1.2), and a header committed while the
+  first row was still growing keeps the columns it had then; a table inside a list
+  item or a block quote still has the 12-line window; resizing the terminal
+  mid-answer keeps the width the answer started with, as in 0.1.2; and at 15
+  columns or fewer a streamed table can still lose letters that one render shows
+  (at every width from 2 to 160, 225 of 17,311 streams of seven tables; 0.1.2:
+  428, at up to 26 columns).
+- **The newest streamed lines stay on screen when the frame is taller than the
+  terminal (#706, ADR-0287).** With lines queued under a streaming answer
+  (steering, follow-ups, a `!` block) in a short terminal, the window above the
+  input was cut from the bottom, so the lines the model had just written were
+  hidden while older ones stayed. Now that window is given only the rows the
+  terminal has for it, and the stream's oldest rows go first: a widget there (an
+  extension's, the panel of agents still running) keeps its rows as in 0.1.2 while
+  the window holds them and one answer row, and where it cannot, the widget loses
+  its bottom rows and the newest answer row stays. Measured in a pty while the
+  answer paused after its 30th line: at 80x24 under five queued lines, 0.1.2
+  showed lines 25 to 29 and this shows 25 to 30; at 80x16 under three, 0.1.2
+  showed 25 and 26 and this shows 28 to 30. With a 6-row widget over a 25-row
+  table paused after its row `R21`: at 80x24 under five queued lines both show the
+  widget whole, 0.1.2 over `R11` to `R15` and this over `R17` to `R21`; at 80x16
+  under three, 0.1.2 showed the widget's first five rows and no answer row, this
+  its first four and `R21`; at 80x9, `PANEL1` against `R21`. In the chrome, read
+  from the window's own render, the window holds exactly the newest rows the
+  stream is lent, at 80x24, 80x16, 80x9 and 120x40
+  (`tests/tui/test_stream_table_rows_948.py`).
 
 ## [0.1.2] - 2026-12-14
 
