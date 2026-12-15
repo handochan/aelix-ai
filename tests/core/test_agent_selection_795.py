@@ -295,12 +295,12 @@ def test_settings_lists_names_a_malformed_entry() -> None:
 def test_the_settings_key_is_mapped_and_counted() -> None:
     assert SETTINGS_PY_TO_JSON["agents"] == "agents"
     fields = dataclasses.fields(Settings)
-    # 50 since #947's ``delegation`` (49 after #909).
-    assert len(fields) == len(SETTINGS_PY_TO_JSON) == 50
+    # 51 since #951's ``resumeTranscript`` (50 after #947, 49 after #909).
+    assert len(fields) == len(SETTINGS_PY_TO_JSON) == 51
     import aelix_ai.settings.types as types_module
 
     source = Path(types_module.__file__).read_text(encoding="utf-8")
-    assert "# 50 optional fields" in source and "# all 50 are covered" in source
+    assert "# 51 optional fields" in source and "# all 51 are covered" in source
 
 
 def _manager(

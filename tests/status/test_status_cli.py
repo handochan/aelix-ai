@@ -314,27 +314,40 @@ def test_the_verb_is_dispatched_before_the_flag_parser() -> None:
     word as the first chat prompt and launches a session. So the dispatch has to
     sit ahead of it, exactly like ``docs`` and ``extension``. This asserts on
     statement ORDER inside ``_async_main``, which is the property that breaks.
+
+    #952 moved the root commands' branches into ``_run_root_command`` (one call
+    in ``_async_main``, so ``aelix sessions`` did not raise its complexity), so
+    the order is that call's, and the ``status`` branch is that function's.
     """
 
     tree = _entry_tree()
-    fn = next(
-        n
-        for n in ast.walk(tree)
-        if isinstance(n, ast.AsyncFunctionDef) and n.name == "_async_main"
-    )
+
+    def _function(name: str) -> ast.AsyncFunctionDef:
+        return next(
+            n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == name
+        )
 
     dispatch_at: int | None = None
     parse_at: int | None = None
-    for node in ast.walk(fn):
-        if isinstance(node, ast.Compare) and ast.unparse(node) == "command_argv[0] == 'status'":
+    for node in ast.walk(_function("_async_main")):
+        if (
+            isinstance(node, ast.Call)
+            and ast.unparse(node) == "_run_root_command(command_argv[0], command_argv[1:])"
+        ):
             dispatch_at = node.lineno
         if isinstance(node, ast.Call) and ast.unparse(node) == "parse_args(argv)":
             parse_at = node.lineno
+    branch = [
+        node
+        for node in ast.walk(_function("_run_root_command"))
+        if isinstance(node, ast.Compare) and ast.unparse(node) == "command == 'status'"
+    ]
 
-    assert dispatch_at is not None, "no `command_argv[0] == 'status'` dispatch in _async_main"
+    assert dispatch_at is not None, "no `_run_root_command(...)` dispatch in _async_main"
+    assert branch, "no `command == 'status'` branch in _run_root_command"
     assert parse_at is not None, "parse_args(argv) moved or was renamed"
     assert dispatch_at < parse_at, (
-        f"the status dispatch (line {dispatch_at}) is BELOW parse_args "
+        f"the root-command dispatch (line {dispatch_at}) is BELOW parse_args "
         f"(line {parse_at}); the flat parser will swallow the verb"
     )
 
@@ -349,7 +362,8 @@ def test_the_dispatch_awaits_the_real_command() -> None:
         for n in ast.walk(tree)
         if isinstance(n, ast.Await)
     }
-    assert "await run_status_command(command_argv[1:])" in calls
+    assert "await run_status_command(argv)" in calls
+    assert "await _run_root_command(command_argv[0], command_argv[1:])" in calls
 
 
 def test_the_always_on_names_are_the_ones_entry_py_actually_prepends() -> None:

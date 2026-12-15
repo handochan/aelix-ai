@@ -214,7 +214,13 @@ def runtime_tripwires(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_offline_dispatch_precedes_agent_parser_and_exports_before_handler(
     command: str, monkeypatch: pytest.MonkeyPatch, runtime_tripwires: None
 ) -> None:
-    from aelix_coding_agent.cli import docs, extension_install, status, update_command
+    from aelix_coding_agent.cli import (
+        docs,
+        extension_install,
+        sessions_command,
+        status,
+        update_command,
+    )
 
     calls: list[list[str]] = []
     monkeypatch.delenv("PI_OFFLINE", raising=False)
@@ -233,6 +239,7 @@ async def test_offline_dispatch_precedes_agent_parser_and_exports_before_handler
     monkeypatch.setattr(status, "run_status_command", record_async)
     monkeypatch.setattr(extension_install, "run_extension_command_async", record_async)
     monkeypatch.setattr(update_command, "run_update_command", record_async)
+    monkeypatch.setattr(sessions_command, "run_sessions_command", record_async)
     assert await entry._async_main(["--offline", "--offline", command, "--help"]) == 17
     assert calls == [["--help"]]
 
@@ -264,9 +271,16 @@ async def test_rejected_prefix_never_reaches_handlers_parser_or_runtime(
     capsys: pytest.CaptureFixture[str],
     runtime_tripwires: None,
 ) -> None:
-    from aelix_coding_agent.cli import docs, extension_install, status, update_command
+    from aelix_coding_agent.cli import (
+        docs,
+        extension_install,
+        sessions_command,
+        status,
+        update_command,
+    )
 
     monkeypatch.setattr(entry, "parse_args", _forbid)
+    monkeypatch.setattr(sessions_command, "run_sessions_command", _forbid)
     monkeypatch.setattr(docs, "run_docs_command", _forbid)
     monkeypatch.setattr(status, "run_status_command", _forbid)
     monkeypatch.setattr(extension_install, "run_extension_command_async", _forbid)
@@ -332,6 +346,7 @@ async def test_leading_offline_status_keeps_real_extension_discovery_and_its_opt
         (["--offline", "docs", "--search", "--offline"], 0),
         (["--offline", "status", "--no-extensions", "--json"], 0),
         (["--offline", "extension", "list"], 0),
+        (["--offline", "sessions", "list", "--all"], 0),
         (["--offline", "--provider", "anthropic", "--model", "haiku", "status"], 2),
         (["-e", "policy.py", "status"], 2),
         (["-e", "policy.py", "docs"], 2),

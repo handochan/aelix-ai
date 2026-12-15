@@ -93,7 +93,7 @@ _INHERIT = "inherit"
 the documented default and MUST normalize to :data:`None`: left as a literal
 id it reaches ``resolve_model('inherit', None)`` → ``Model(id='inherit',
 provider='', api='unknown')`` → the #98 unrunnable gate at
-``cli/entry.py:4972-4983``."""
+``cli/entry.py:4986-4997``."""
 
 _KNOWN_KEYS: frozenset[str] = frozenset(
     {
@@ -226,7 +226,7 @@ class AgentProfile:
     """Validated against ``cli.args.VALID_THINKING_LEVELS``.
 
     DELIBERATE ASYMMETRY with the CLI flag: ``--thinking bogus`` warns and drops
-    the value (``args.py:751-768``) because a typo must not abort a session
+    the value (``args.py:752-769``) because a typo must not abort a session
     already being launched; a profile is a checked-in file read before anything
     starts, so a bogus level is an ERROR here and the profile is rejected."""
 

@@ -140,6 +140,14 @@ class CommandContext:
     picker → ``runtime.switch_session`` hot-swap → transcript replay). The
     ``/resume`` handler just awaits it; ``None`` in headless tests / when no
     session repo is attached (Sprint 6h₁₄b, ADR-0122)."""
+    history_action: Callable[[str], Awaitable[None]] | None = None
+    """#951 (ADR-0328) — ``run_tui`` wires this to its ``_history_action`` flow:
+    repaint the transcript with the earlier messages a bounded repaint left out
+    (``/history`` adds ``transcript_view.RECENT_MESSAGES`` more, ``/history all``
+    shows all of them). ``None`` in headless tests."""
+    transcript_cleared: Callable[[], Awaitable[None]] | None = None
+    """#951 — ``run_tui`` wires this to tell its transcript view that ``/clear``
+    emptied the screen, so ``/history`` counts nothing before it as on screen."""
     new_session: Callable[[], Awaitable[None]] | None = None
     """``run_tui`` wires this to its ``_new_session`` flow (``runtime.new_session``
     fresh-session hot-swap → clear + banner). The ``/new`` handler awaits it;
@@ -462,6 +470,9 @@ async def _clear_handler(ctx: CommandContext, args: str) -> None:
         clear()
     except Exception as exc:  # noqa: BLE001 — surface, never kill the REPL
         ctx.commit(Text(f"✖ clear failed: {exc}", style="bold red"))
+        return
+    if ctx.transcript_cleared is not None:
+        await ctx.transcript_cleared()
 
 
 async def _compact_handler(ctx: CommandContext, args: str) -> None:
@@ -1010,7 +1021,7 @@ def _delegates_to_cell(profile: AgentProfile) -> Text:
 
 
 # === /agents run (ADR-0197 §(c)/§(f), P2) ====================================
-# A product-core BUILT-IN, and it has to be: ``shell.py:5450-5464`` runs
+# A product-core BUILT-IN, and it has to be: ``shell.py:5468-5482`` runs
 # ``match_command`` (built-ins) first and only falls through to
 # ``dispatch.try_execute`` when no built-in claims the word, while
 # ``extensions/command_dispatch.py:76-85`` splits an extension command on the
@@ -1141,7 +1152,7 @@ async def _confirm_project_agent_for_run(
     is not: ``_confirm_project_agent`` drives a dedicated one-shot
     ``prompt_toolkit.Application`` built for the pre-``run_tui`` window, which
     cannot run while the REPL's own Application is live. This uses the extension
-    UI seam instead — ``shell.py:4197`` binds the real TUI context onto
+    UI seam instead — ``shell.py:4235`` binds the real TUI context onto
     ``harness.runtime`` and re-binds it on every rebuild (``:3191``), so the
     modal here is the same surface the permission dialog uses.
 
@@ -1858,6 +1869,23 @@ async def _resume_handler(ctx: CommandContext, args: str) -> None:
         await ctx.resume_session()
     except Exception as exc:  # noqa: BLE001 — surface, never kill the REPL
         ctx.commit(Text(f"✖ resume failed: {exc}", style="bold red"))
+
+
+async def _history_handler(ctx: CommandContext, args: str) -> None:
+    """``/history [all]`` — show the earlier messages a resumed transcript left out.
+
+    #951 (ADR-0328): a resumed session paints its newest messages, under a line
+    that says how many earlier ones are not on screen. This repaints with more of
+    them. Delegates to the host-wired ``history_action``.
+    """
+
+    if ctx.history_action is None:
+        ctx.commit(Text("History is unavailable.", style="yellow"))
+        return
+    try:
+        await ctx.history_action(args)
+    except Exception as exc:  # noqa: BLE001 — surface, never kill the REPL
+        ctx.commit(Text(f"✖ history failed: {exc}", style="bold red"))
 
 
 async def _settings_handler(ctx: CommandContext, args: str) -> None:
@@ -2699,6 +2727,9 @@ BUILTIN_COMMANDS: list[BuiltinCommand] = [
     BuiltinCommand("export", "Export the transcript to HTML", _export_handler),
     BuiltinCommand("copy", "Copy the last assistant message to the clipboard", _copy_handler),
     BuiltinCommand("resume", "Resume a previous session", _resume_handler),
+    BuiltinCommand(
+        "history", "Show earlier messages a resumed transcript left out", _history_handler
+    ),
     BuiltinCommand("new", "Start a fresh session", _new_handler),
     BuiltinCommand("import", "Import a JSONL session file and swap to it", _import_handler),
     BuiltinCommand("fork", "Fork the current session at the last user message", _fork_handler),
@@ -2791,6 +2822,7 @@ _MID_TURN_REFUSED: dict[str, str] = {
     "clone": "it copies the session the answer is still writing",
     "compact": "it rewrites the context the answer is using",
     "clear": "it clears the screen the answer is being written to",
+    "history": "it clears the screen the answer is being written to",  # #951
     "login": "it changes credentials the answer may be using",
     "logout": "it changes credentials the answer may be using",
     "extension": "it installs and scaffolds extensions",

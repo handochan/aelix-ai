@@ -113,11 +113,12 @@ FLAG_ONLY_FLAGS = frozenset(
 _KNOWN_FLAGS = REQUIRED_VALUE_FLAGS | PRINT_FLAGS | OPTIONAL_VALUE_FLAGS | FLAG_ONLY_FLAGS
 """Every registered option — a diagnostic may name one of these, never another token."""
 
-RootCommand = Literal["extension", "docs", "status", "update"]
+RootCommand = Literal["extension", "docs", "status", "update", "sessions"]
 # #434 (ADR-0264 §4.6): ``update`` (``aelix update --models``) is the fourth; until
 # then ``aelix update`` was a one-word prompt. ``aelix -- update`` and
-# ``aelix -p update`` still send the word.
-ROOT_COMMANDS: tuple[RootCommand, ...] = ("extension", "docs", "status", "update")
+# ``aelix -p update`` still send the word. #952 (ADR-0329): ``sessions`` is the
+# fifth, and ``aelix -- sessions`` still sends the word.
+ROOT_COMMANDS: tuple[RootCommand, ...] = ("extension", "docs", "status", "update", "sessions")
 
 REMOVED_FLAGS: dict[str, str] = {
     "--verbose": "it never enabled any logging",
@@ -367,7 +368,7 @@ class Args:
     permission_mode: str | None = None
     """Aelix-original (ADR-0197 §(e)) — seeds :class:`PermissionPosture` at
     startup. :data:`None` keeps the DEFAULT posture. A bogus value WARNS via
-    :attr:`diagnostics` and drops (mirrors ``--thinking``, ``args.py:751-768``)
+    :attr:`diagnostics` and drops (mirrors ``--thinking``, ``args.py:752-769``)
     — a typo must not abort a session already launching.
 
     SECURITY: a delegated child receives this from the spawner, which computes
@@ -777,7 +778,7 @@ def parse_args(argv: list[str]) -> Args:
                     parsed.permission_mode = value
                     parsed.provided.add("permission_mode")
                 else:
-                    # Mirrors --thinking (args.py:751-767): warn + drop, never
+                    # Mirrors --thinking (args.py:752-768): warn + drop, never
                     # abort. A typo must not kill a session already launching,
                     # and must NOT record as "provided" — a rejected value
                     # leaves the field at its default, so claiming the user
@@ -971,7 +972,7 @@ def print_help(out: TextIO | None = None) -> None:
     stream: TextIO = out if out is not None else sys.stdout
 
     text = f"""Usage: {APP_NAME} [options] [@file ...] [message ...]
-       {APP_NAME} [--offline ...] <extension|docs|status|update> [command arguments]
+       {APP_NAME} [--offline ...] <extension|docs|status|update|sessions> [command arguments]
 
 Root commands:
   Only --offline may precede a command; other launch options are usage errors.
@@ -994,6 +995,7 @@ Session:
   --session <path|session-id-prefix>  Open a specific session
   --fork <path|session-id-prefix>     Fork an existing session
   --session-dir <path>  Override the sessions root directory
+  {APP_NAME} sessions --help  List, archive, remove, restore and prune saved sessions
 
 Model:
   --provider <id>       Provider to search for --model (requires --model)

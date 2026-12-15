@@ -61,6 +61,43 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
     (`off`, `low`, `high`, `max`), as opencode's shipped V4.1 Flash rows do
     (ADR-0266's rule for a map-less DeepSeek V4 row). models.dev lists `low`,
     `high` and `max` for it, with a toggle.
+- Old sessions can be archived, removed and restored. In `/resume`, Ctrl+X archives
+  the highlighted session and Ctrl+D moves it to a trash, each after a question on
+  the help line (Enter yes, Esc no); the row leaves the list in place, and a session
+  another aelix has open is refused. `aelix sessions` lists this directory's
+  sessions and archives, removes, restores, prunes those last used more than N days
+  ago (`prune --older-than N --archive|--remove`, listed first, asked, `--dry-run`,
+  `--yes`) and empties the trash, the only thing that deletes a session, after its
+  own question. Archived and removed sessions sit in `~/.aelix/sessions/.archive/`
+  and `.trash/` in the same layout, out of `-c`, `-r`, `-r <id>` and `/resume`;
+  `--session <path>` still opens them. A move never replaces anything in the
+  archive or the trash and refuses a session whose delegated agent is open
+  elsewhere; `prune` takes the later of a session's recorded activity and its
+  file's mtime and checks each one again before moving it; `empty-trash` deletes
+  only the sessions its question counted, never through a link, and exits 1 naming
+  what it could not delete. A session open in `aelix-server` is not seen as open.
+  Nothing is deleted automatically (ADR-0329) (#952).
+
+### Changed
+
+- A long session opens fast: every repaint of a loaded session (`/resume`, the
+  startup paint of `-c`, `-r`, `--session` and `--fork`, `/import`, `/fork`,
+  `/clone`) paints the newest 100 messages since the last compaction, under a line
+  saying how many are left out, in one console write per 100 messages (one terminal
+  write on POSIX). Messages that show nothing are not counted. `/history` shows 100
+  more and `/history all` all of them, counted from the conversation as it is after
+  `/clear`, `/new`, a compaction or an extension's session switch;
+  `resumeTranscript: "all"` (the
+  **Resumed transcript** row in `/settings`) paints everything. The model still gets
+  the whole conversation. A synthetic 3,200-entry session took 5.1 s to open at
+  startup and 4.5 s through `/resume` on `45a7753e`, and takes 0.8 s and 0.25 s
+  (lane's macOS machine, pty at 120x40, three runs each; ADR-0328) (#951).
+- `/resume` and the `aelix -r` menu keep each session's row facts in
+  `.aelix-list-cache.json` in the session folder and read them again only from files
+  that changed since (each file's first line is still read every time); a cache that
+  cannot be read or written is skipped. A file over 1 MiB is named from its `/name`
+  records without decoding the whole file. A folder of 300 sessions of 1.2 MB listed in 1.71 s every time on
+  `45a7753e`; now 0.17 s the first time and 0.034 s after (ADR-0328) (#951).
 
 ### Fixed
 

@@ -36,6 +36,13 @@ complete-file decoder and corruption recovery, so a rename pruned on reopening
 cannot label the picker. This reads the complete file; the preview timings above
 do not measure name lookup. Older names survive later messages of any size.
 
+#951 — a file over 1 MiB (``_CONVERSATION_SCAN_MAX_BYTES``) is not decoded for
+its name any more: :func:`_scan_name` decodes only the lines that hold the
+writer's ``"session_info"``, newest first (ADR-0328). And the four facts a row is
+made of — a conversation on the branch, the saved name, the first user message,
+the last activity — are kept per folder in ``cli/session_index``'s cache, so a
+file unchanged since the last listing is not opened again.
+
 LAYOUT DEVIATION FROM pi: pi right-aligns the age against a known component
 width. aelix's :meth:`AelixTUIContext.select` sizes its frame to the widest row
 and has no width to align against, so the age leads the row instead — which
@@ -48,28 +55,41 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections.abc import Sequence
+import unicodedata
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from aelix_agent_core.session.entries import SessionInfoEntry, SessionTreeEntry
-from aelix_agent_core.session.jsonl_repo import JsonlSessionRepo
-from aelix_agent_core.session.jsonl_storage import _parse_jsonl_content
+from aelix_agent_core.session.jsonl_repo import (
+    _CONVERSATION_SCAN_MAX_BYTES,
+    JsonlSessionRepo,
+)
+from aelix_agent_core.session.jsonl_storage import _parse_entry_line, _parse_jsonl_content
 from aelix_agent_core.session.session_lock import WriterKind
 from aelix_agent_core.session.storage import SessionError
 from aelix_ai.messages import TextContent, UserMessage
 
+from aelix_coding_agent.cli import session_index
+from aelix_coding_agent.cli.session_index import SessionFacts
+
 logger = logging.getLogger(__name__)
 
-#: The saved name of each file :func:`with_conversation` decoded, by path, with
-#: the file's ``(inode, size, mtime_ns)`` taken BEFORE that read (#754). The label
-#: of a listed row asks :func:`session_display_name`, which decodes the whole
-#: file again; for a file the filter already decoded it takes the name from here
-#: instead, so a picker reads each file once. A file that changed after that
-#: stat no longer matches and is decoded again. Replaced on every filter call,
-#: so it holds one folder's listing at most.
-_NAMES_READ: dict[str, tuple[tuple[int, int, int], str | None]] = {}
+#: The row facts of each file :func:`with_conversation` looked at, by path, with
+#: the file's ``(inode, size, mtime_ns)`` taken BEFORE they were read (#754,
+#: #951). The label, the ordering and the detail of a listed row ask
+#: :func:`session_display_name`, :func:`first_user_message` and
+#: :func:`last_activity`, which take the answer from here, so a picker reads each
+#: file at most once and an unchanged file not at all (the folder's cache). A
+#: file that changed after that stat no longer matches and is read again.
+#: Replaced on every filter call, so it holds one listing at most.
+_FACTS: dict[str, tuple[tuple[int, int, int], SessionFacts]] = {}
+
+#: The bytes the writer puts in a saved name's record (``json.dumps`` of
+#: ``"type": "session_info"``): what :func:`_scan_name` looks for in a file over
+#: 1 MiB instead of decoding all of it (#951).
+_NAME_TYPE = b'"session_info"'
 
 #: The head window that :func:`first_user_message` scans. The first user turn is
 #: the second or third line of a session file (the header is line one), so this
@@ -225,8 +245,18 @@ def first_user_message(path: str) -> str | None:
     MEASURED, the cliff is at 65 259 bytes of message text against a 65 536-byte
     window — a pasted file or a stack trace in the opening prompt reaches it. The
     re-read is one ``readline`` and it is only paid when the window failed.
+
+    A file :func:`with_conversation` looked at, unchanged since, answers from
+    what it read (#951).
     """
 
+    facts = _remembered(path)
+    if facts is not None and (facts.first is not None or facts.name is None):
+        return facts.first
+    return _read_first_user_message(path)
+
+
+def _read_first_user_message(path: str) -> str | None:
     try:
         blob = _read_head(path, _HEAD_WINDOW)
     except OSError:
@@ -277,11 +307,70 @@ def _identity(path: str) -> tuple[int, int, int] | None:
     return (stat.st_ino, stat.st_size, stat.st_mtime_ns)
 
 
+def _remembered(path: str) -> SessionFacts | None:
+    """The facts :func:`with_conversation` read for ``path``, while it is unchanged."""
+
+    known = _FACTS.get(path)
+    if known is not None and known[0] == _identity(path):
+        return known[1]
+    return None
+
+
+def _name_of(entry: SessionTreeEntry) -> str | None:
+    name = getattr(entry, "name", None)
+    return (name.strip() or None) if isinstance(name, str) else None
+
+
 def _latest_name(entries: Sequence[SessionTreeEntry]) -> str | None:
     for entry in reversed(entries):
         if isinstance(entry, SessionInfoEntry):
-            return (entry.name.strip() or None) if entry.name is not None else None
+            return _name_of(entry)
     return None
+
+
+def _scan_name(path: str) -> str | None:
+    """The newest saved name in a file over 1 MiB, without decoding the file (#951).
+
+    Only the lines holding :data:`_NAME_TYPE` are decoded, each on its own with
+    the storage's line decoder (``_parse_entry_line``), newest first; the first
+    that decodes as a name record answers. What this cannot see, and the whole
+    decode below the bound does (ADR-0328): a name record orphaned by a corrupt
+    line before it still names the row, and a record whose type is spelled with
+    JSON escapes (aelix never writes one) does not. Never raises.
+    """
+
+    try:
+        with open(path, "rb") as handle:
+            blob = handle.read()
+    except OSError:
+        return None
+    end = len(blob)
+    while end > 0:
+        hit = blob.rfind(_NAME_TYPE, 0, end)
+        if hit < 0:
+            return None
+        start = blob.rfind(b"\n", 0, hit) + 1
+        stop = blob.find(b"\n", hit)
+        line = blob[start : len(blob) if stop < 0 else stop]
+        end = start
+        try:
+            entry = _parse_entry_line(line.decode("utf-8"), path, 0)
+        except (UnicodeDecodeError, SessionError):
+            continue
+        if isinstance(entry, SessionInfoEntry):
+            return _name_of(entry)
+    return None
+
+
+def _read_name(path: str) -> str | None:
+    try:
+        if os.stat(path).st_size > _CONVERSATION_SCAN_MAX_BYTES:
+            return _scan_name(path)
+        with open(path, encoding="utf-8") as handle:
+            loaded = _parse_jsonl_content(handle.read(), path)
+        return _latest_name(loaded.entries)
+    except (OSError, UnicodeError, SessionError):
+        return None
 
 
 def session_display_name(path: str) -> str | None:
@@ -291,19 +380,15 @@ def session_display_name(path: str) -> str | None:
     malformed entries and their orphaned descendants must be skipped by both.
     Inspection does not log recovery warnings or change the saved bytes.
 
-    A file :func:`with_conversation` just decoded, unchanged since, answers from
-    that decode (#754): the same content through the same decoder.
+    A file :func:`with_conversation` just looked at, unchanged since, answers from
+    what it read (#754, #951). A file over 1 MiB is not decoded for its name at
+    all (:func:`_scan_name`, #951).
     """
 
-    known = _NAMES_READ.get(path)
-    if known is not None and known[0] == _identity(path):
-        return known[1]
-    try:
-        with open(path, encoding="utf-8") as handle:
-            loaded = _parse_jsonl_content(handle.read(), path)
-        return _latest_name(loaded.entries)
-    except (OSError, UnicodeError, SessionError):
-        return None
+    facts = _remembered(path)
+    if facts is not None:
+        return facts.name
+    return _read_name(path)
 
 
 def with_conversation(sessions: Sequence[Any]) -> list[Any]:
@@ -329,26 +414,88 @@ def with_conversation(sessions: Sequence[Any]) -> list[Any]:
     <id>`` and ``--session`` still open such a session.
 
     One read per file: the saved name the decode yields is kept for the row's
-    label (:data:`_NAMES_READ`). A file whose check raises something the loader
+    label (:data:`_FACTS`). A file whose check raises something the loader
     does not turn into an answer is kept, as before #754; one bad file must not
     take the list away (see :func:`session_choice_label`).
+
+    #951 — and no read for a file unchanged since the last listing of its folder:
+    the row facts come from the folder's cache (``cli/session_index``) when the
+    file's ``(inode, size, mtime_ns)`` matches what was cached, and what was read
+    goes back into it. The cache is written once per folder per call, only when
+    something was read or a cached file is gone.
     """
 
-    _NAMES_READ.clear()
+    _FACTS.clear()
+    caches: dict[Path, dict[str, tuple[tuple[int, int, int], SessionFacts]]] = {}
+    listed: dict[Path, set[str]] = {}
+    dirty: set[Path] = set()
     kept: list[Any] = []
     for meta in sessions:
         path = getattr(meta, "path", "") or ""
         identity = _identity(path)
-        try:
-            answer, entries = JsonlSessionRepo._read_conversation(Path(path))
-        except Exception:  # noqa: BLE001 — one bad file, one row as before #754
-            logger.debug("conversation check failed for %r", meta, exc_info=True)
-            answer, entries = True, None
-        if answer and entries is not None and identity is not None:
-            _NAMES_READ[path] = (identity, _latest_name(entries))
-        if answer:
+        folder, file_name = Path(path).parent, Path(path).name
+        cache = caches.get(folder)
+        if cache is None and identity is not None:
+            cache = caches[folder] = session_index.load(folder)
+        listed.setdefault(folder, set()).add(file_name)
+        cached = cache.get(file_name) if cache is not None else None
+        if cached is not None and cached[0] == identity:
+            facts: SessionFacts | None = cached[1]
+        else:
+            try:
+                facts = _read_facts(path)
+            except Exception:  # noqa: BLE001 — one bad file, one row as before #754
+                logger.debug("conversation check failed for %r", meta, exc_info=True)
+                facts = None
+            if facts is not None and identity is not None and cache is not None:
+                cache[file_name] = (identity, facts)
+                dirty.add(folder)
+        if facts is not None and identity is not None:
+            _FACTS[path] = (identity, facts)
+        if facts is None or facts.conversation:
             kept.append(meta)
+    for folder, cache in caches.items():
+        if session_index.prune(folder, cache, listed.get(folder, set())) or folder in dirty:
+            session_index.save(folder, cache)
     return kept
+
+
+def _read_facts(path: str) -> SessionFacts:
+    """Read one file's row facts: ``-c``'s answer, then the label's three (#951).
+
+    The answer and, for a file of at most 1 MiB, the saved name come from one
+    decode (:meth:`JsonlSessionRepo._read_conversation`); a larger file is kept
+    unread and named by :func:`_scan_name`. The first user message and the last
+    activity are read only for a session the pickers will list, and the first
+    message only when there is no name to show instead.
+    """
+
+    answer, entries = JsonlSessionRepo._read_conversation(Path(path))
+    if not answer:
+        return SessionFacts(conversation=False, name=None, first=None, activity=None)
+    name = _latest_name(entries) if entries is not None else _scan_name(path)
+    return SessionFacts(
+        conversation=True,
+        name=_for_row(name),
+        first=None if name is not None else _for_row(_read_first_user_message(path)),
+        activity=_read_last_activity(path),
+    )
+
+
+def _for_row(text: str | None) -> str | None:
+    """What a row can show of ``text``: cleaned, capped, and exactly as truthy.
+
+    The name and the first message only ever reach a row through :func:`_clean`
+    and :func:`truncate_cells` (:func:`session_choice_label`), and ``_clean`` gives
+    the same text twice over, so cleaning before the cap keeps every row as it
+    was while a 300 KB first prompt stays out of the cache. A text that cleans to
+    nothing is kept as one space: the row's ``name or first message`` choice
+    turns on whether it is empty.
+    """
+
+    if not text:
+        return text
+    return _clean(text)[: session_index.TEXT_CAP] or " "
 
 
 def last_activity(path: str) -> str | None:
@@ -365,8 +512,18 @@ def last_activity(path: str) -> str | None:
     read ``10mo`` — not ``?``, which is the value :func:`format_age` reserves for
     an age it does not know. One large ``read`` result inside the last assistant
     turn is enough, and the cliff is one byte wide.
+
+    A file :func:`with_conversation` listed, unchanged since, answers from what
+    it read (#951).
     """
 
+    facts = _remembered(path)
+    if facts is not None and facts.conversation:
+        return facts.activity
+    return _read_last_activity(path)
+
+
+def _read_last_activity(path: str) -> str | None:
     try:
         blob = _read_tail(path, _ACTIVITY_WINDOW)
         if not blob.strip():
@@ -507,6 +664,41 @@ def _clean(text: str) -> str:
     return " ".join(cleaned.split())
 
 
+def _plain_cells(text: str) -> int:
+    """Terminal cells of ``text`` by Unicode's own tables, with no tui extra installed.
+
+    #952: ``aelix sessions`` lists and prunes sessions on an install without
+    ``aelix-coding-agent[tui]`` (a headless ``-p`` or RPC host is where sessions
+    pile up), so the labels it shares with the pickers cannot need prompt-toolkit
+    or rich. Two cells for East Asian Wide and Fullwidth, none for a combining
+    mark or a format character, one for the rest: the count both libraries make
+    for the text a label holds once ``_clean`` has taken its controls out.
+    """
+
+    return sum(
+        0
+        if unicodedata.combining(ch) or unicodedata.category(ch) in ("Mn", "Me", "Cf")
+        else 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+        for ch in text
+    )
+
+
+def _prompt_toolkit_cells() -> Callable[[str], int]:
+    try:
+        from prompt_toolkit.utils import get_cwidth
+    except ImportError:  # no tui extra: ``aelix sessions`` (#952)
+        return _plain_cells
+    return get_cwidth
+
+
+def _rich_cells() -> Callable[[str], int]:
+    try:
+        from rich.cells import cell_len
+    except ImportError:  # no tui extra: ``aelix sessions`` (#952)
+        return _plain_cells
+    return cell_len
+
+
 def truncate_cells(text: str, cells: int, *, marker: str = "…") -> str:
     """Truncate ``text`` to ``cells`` TERMINAL COLUMNS, appending ``…`` if cut.
 
@@ -525,7 +717,7 @@ def truncate_cells(text: str, cells: int, *, marker: str = "…") -> str:
     first and the cell loop narrows what survives it.
     """
 
-    from prompt_toolkit.utils import get_cwidth
+    get_cwidth = _prompt_toolkit_cells()
 
     if cells <= 0:
         return ""
@@ -563,7 +755,7 @@ def truncate_cells(text: str, cells: int, *, marker: str = "…") -> str:
 def first_prompt_label(branch: Sequence[SessionTreeEntry]) -> str | None:
     """Preview the first nonempty displayable user text on the active branch."""
 
-    from rich.cells import cell_len
+    cell_len = _rich_cells()
 
     for entry in branch:
         if entry.type == "message" and isinstance(entry.message, UserMessage):
@@ -674,6 +866,7 @@ __all__ = [
     "short_field",
     "truncate_cells",
     "with_conversation",
+    "without_file",
 ]
 
 
@@ -683,3 +876,31 @@ def session_lock_heading(holder: WriterKind, *, unknown: str) -> str:
     if holder == "cli":
         return "This session is open in the Aelix CLI."
     return unknown
+
+
+def without_file(sessions: Sequence[Any], path: str | None) -> list[Any]:
+    """``sessions`` without the one at ``path``, judged by the file, not by its spelling.
+
+    #952 fix round 1 (Codex r1): ``/resume`` left out the session it has open by
+    comparing path strings, so the same file reached through a symbolic link or
+    a relative path was listed, and could be picked. Two paths name the same
+    session when ``os.path.samestat`` says so; one that cannot be read is kept
+    unless its string is ``path``'s. One ``stat`` per listed session.
+    """
+
+    if not path:
+        return list(sessions)
+    try:
+        here = os.stat(path)
+    except (OSError, ValueError):
+        return [m for m in sessions if getattr(m, "path", None) != path]
+    kept = []
+    for meta in sessions:
+        other = getattr(meta, "path", None)
+        try:
+            same = other == path or (bool(other) and os.path.samestat(os.stat(other), here))
+        except (OSError, TypeError, ValueError):
+            same = False
+        if not same:
+            kept.append(meta)
+    return kept

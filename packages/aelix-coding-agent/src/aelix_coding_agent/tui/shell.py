@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 from aelix_agent_core.session.compaction import calculate_context_tokens
-from aelix_agent_core.session.context import build_display_messages
+from aelix_agent_core.session.context import build_display_messages, select_display_entries
 from aelix_agent_core.session.jsonl_storage import load_jsonl_session_metadata
 from aelix_agent_core.session.read_only import ReadOnlySessionStorage
 from aelix_agent_core.session.session_lock import WriterKind
@@ -52,6 +52,7 @@ from aelix_coding_agent.cli.session_labels import (
     session_lock_heading,
     short_field,
     with_conversation,
+    without_file,
 )
 from aelix_coding_agent.core.extension_selection import (
     failure_lines,
@@ -67,6 +68,7 @@ from aelix_coding_agent.extensions.command_dispatch import (
     DispatchOutcome,
 )
 from aelix_coding_agent.model_registry import clear_command_value_cache
+from aelix_coding_agent.tui import transcript_view as transcript_view_mod
 from aelix_coding_agent.tui.activity_tracker import (
     SessionActivityTracker,
     derive_resumed_activity,
@@ -107,6 +109,7 @@ from aelix_coding_agent.tui.mcp_viewer import run_mcp_viewer
 from aelix_coding_agent.tui.mid_turn import MID_TURN, setter_line
 from aelix_coding_agent.tui.model_picker import run_model_picker
 from aelix_coding_agent.tui.overlay import show_modal
+from aelix_coding_agent.tui.picker_actions import session_row_actions
 from aelix_coding_agent.tui.queued_messages import QueuedKind, QueuedMessages
 from aelix_coding_agent.tui.render import (
     EventRenderer,
@@ -152,12 +155,6 @@ _HISTORY_MAX_RECORDS = 5000
 # W-review LOW-4: keep this module-level so tests + future docs reference one
 # canonical name; ``__dunder__`` convention signals private-to-shell.
 _RETRY_WIDGET_KEY = "__auto_retry__"
-# Issue #165 — messages per startup-replay chunk. Small enough that the first
-# rows reach the terminal promptly, large enough that the per-chunk overhead
-# (``replay`` re-resolves the render width once per call) stays negligible.
-_STARTUP_REPLAY_CHUNK = 25
-
-
 #: #25 (Codex F08) — ``AgentSessionRuntime.reload_phase`` in the words a reload
 #: failure line names the step with.
 _RELOAD_PHASE_WORDS = {
@@ -984,6 +981,16 @@ def _seed_renderer_settings(
         render_width_cap["value"] = settings_manager.get_render_max_width()
 
 
+def _renderer_has_view(renderer: EventRenderer, tool_name: str) -> bool:
+    """#951 verify r2 F1: whether the replay draws an extension's view of
+    *tool_name*'s result, which it does before it skips an empty one."""
+
+    lookup = renderer.get_tool_renderer_desc
+    if lookup is None or renderer.descriptor_renderer is None:
+        return False
+    return lookup(tool_name) is not None
+
+
 async def run_tui(
     runtime_host: AgentSessionRuntime,
     *,
@@ -1394,7 +1401,7 @@ async def run_tui(
 
     renderer.render_custom_message = _render_custom_message
 
-    async def _display_messages(session: Any) -> list[Any]:
+    async def _display_branch(session: Any) -> transcript_view_mod.Branch:
         # Issue #62 (ADR-0183) — replay reads the DISPLAY tier (rich custom
         # messages, custom_type intact) when the session exposes get_branch.
         # The real ``Session`` ALWAYS defines get_branch (session.py), so every
@@ -1406,11 +1413,26 @@ async def run_tui(
         # display=False custom would re-echo as a user line. This cannot happen
         # for a real session (always the display tier) and the fakes carry no
         # custom messages, so it is a latent-only gap, documented not guarded.
+        # #951: only the messages the replay draws, and which branch they are.
         get_branch = getattr(session, "get_branch", None)
         if callable(get_branch):
-            branch = cast("Awaitable[Any]", get_branch())
-            return list(build_display_messages(await branch))
-        return list((await session.build_context()).messages)
+            entries = await cast("Awaitable[Any]", get_branch())
+            messages = build_display_messages(entries)
+            ids = tuple(getattr(e, "id", None) for e in select_display_entries(entries))
+        else:
+            messages, ids = (await session.build_context()).messages, ()
+        has_view = functools.partial(_renderer_has_view, renderer)
+        drawn = [m for m in messages if transcript_view_mod.draws(m, has_view)]
+        return transcript_view_mod.Branch(drawn, transcript_view_mod.session_key(session), ids)
+
+    # #951 (ADR-0328) — every repaint of a loaded session goes through
+    # ``transcript.show``: the newest messages (as many as ``resumeTranscript``
+    # asks for), under one line naming the earlier ones, one commit per chunk.
+    # ``transcript.view`` is what the last one put on screen, which ``/history``
+    # reads to know how many earlier messages it can add.
+    transcript = transcript_view_mod.Transcript(
+        renderer=renderer, commit=_commit, load=_display_branch, settings=settings_manager
+    )
 
     _seed_renderer_settings(renderer, settings_manager, render_width_cap)
 
@@ -1501,9 +1523,7 @@ async def run_tui(
         # orders by ``created_at``, a different fact from the one the label states,
         # and shared with the startup menu so the two pickers cannot disagree about
         # which session is the most recent. #754: and only those ``-c`` would open.
-        choices = by_recent_activity(
-            with_conversation([m for m in sessions if getattr(m, "path", None) != current_file])
-        )
+        choices = by_recent_activity(with_conversation(without_file(sessions, current_file)))
         if not choices:
             _commit(Text("No other sessions to resume in this folder.", style="yellow"))
             return
@@ -1577,6 +1597,10 @@ async def run_tui(
                 attempt += 1
             labels.append(label)
             by_label[label] = meta
+        # #952 (ADR-0329): ^X archives the highlighted session and ^D moves it to
+        # the trash, each after a question; the row leaves ``labels`` and
+        # ``choices`` together, so ``detail`` below keeps indexing the right one.
+        row_actions = session_row_actions(choices, labels)
         # ``detail`` is evaluated per RENDER for the highlighted row only, so the
         # last-message tail read costs nothing for the rows the user scrolls past.
         chosen = await context.select(
@@ -1586,7 +1610,9 @@ async def run_tui(
                 choices[index], width=max(20, label_width)
             ),
             own=True,  # aelix's own picker: #399's pre-paint hold is not for it
+            actions=row_actions,
         )
+        row_actions.report(_commit)
         if not chosen:
             return  # Esc / cancelled
         meta = by_label.get(chosen)
@@ -1606,10 +1632,8 @@ async def run_tui(
         # harness._state.messages is empty right after a switch — rebuilt lazily
         # on the next turn); this is the same path /compact reuses.
         out_chrome.clear()
-        session = runtime_host.session
-        messages = await _display_messages(session) if session is not None else []
-        renderer.replay(messages)
-        _commit(Text(f"↻ Resumed session ({len(messages)} messages)", style="green"))
+        await transcript.show(runtime_host.session)
+        _commit(transcript_view_mod.resumed_line(transcript.view))
         _commit_model_fallback()
         _commit_extension_failures()
         context._refresh_footer()
@@ -1631,6 +1655,7 @@ async def run_tui(
             _commit(Text("New session cancelled by an extension.", style="yellow"))
             return
         out_chrome.clear()
+        await transcript.cleared(runtime_host.session)
         _commit(
             _build_banner(
                 runtime_host.harness,
@@ -1647,9 +1672,7 @@ async def run_tui(
         re-subscribed the renderer + refreshed ``command_ctx.harness``."""
 
         out_chrome.clear()
-        session = runtime_host.session
-        messages = await _display_messages(session) if session is not None else []
-        renderer.replay(messages)
+        await transcript.show(runtime_host.session)
         _commit(Text(banner, style="green"))
         _commit_model_fallback()
         _commit_extension_failures()
@@ -1920,8 +1943,9 @@ async def run_tui(
 
     async def _apply_live_setting(key: str, value: object) -> None:
         # Mirror a persisted dual-write row onto the LIVE session — except the
-        # three PULL rows, ``respect_gitignore``, ``enable_skill_commands`` and
-        # ``check_model_catalog``, whose branches are documented no-ops; see below.
+        # four PULL rows, ``respect_gitignore``, ``enable_skill_commands``,
+        # ``check_model_catalog`` and ``resume_transcript``, whose branches are
+        # documented no-ops; see below.
         # The persist half already ran in apply_setting; this is the in-session
         # half so the change takes effect this run (not only next launch). Steering/follow-up
         # write the harness (no persist of their own); hide-thinking writes the
@@ -1969,6 +1993,10 @@ async def run_tui(
             elif key == "check_model_catalog":
                 # #609 — PULL as well: each automatic catalog trigger asks
                 # ``auto_refresh_allowed`` off this SettingsManager when it fires.
+                pass
+            elif key == "resume_transcript":
+                # #951 — PULL: every transcript repaint (``transcript.show``)
+                # reads ``get_resume_transcript`` off this SettingsManager.
                 pass
 
     async def _open_settings() -> None:
@@ -2470,7 +2498,7 @@ async def run_tui(
 
         if model_registry is None:
             # ``run_tui`` declares ``model_registry`` optional and the sole
-            # production caller (``entry.py:5289``) always passes one, so this is
+            # production caller (``entry.py:5303``) always passes one, so this is
             # a test-only shape — but ``find_initial_model`` takes it REQUIRED and
             # dereferences it, and the except below would have shown the user the
             # resulting `'NoneType' object has no attribute …` verbatim. Say the
@@ -2866,6 +2894,16 @@ async def run_tui(
         ),
         expand_lookup=renderer.get_expanded,
         resume_session=_resume_session,
+        # #951 (ADR-0328) — ``/history``: the earlier messages the last
+        # repaint left out, 100 more per bare ``/history``, or all of them.
+        history_action=lambda args: transcript.history(
+            args,
+            running=out_chrome.running,
+            session=getattr(runtime_host, "session", None),
+            clear=out_chrome.clear,
+            refresh=context._refresh_footer,
+        ),
+        transcript_cleared=lambda: transcript.cleared(getattr(runtime_host, "session", None)),
         new_session=_new_session,
         settings_action=_open_settings,
         scoped_models_action=_open_scoped_models,
@@ -4345,37 +4383,17 @@ async def run_tui(
         # exactly that. Empty history (a cold start, ``--no-session``) is a
         # no-op — the same guard ``_seed_startup_state`` uses.
         _startup_session = getattr(runtime_host, "session", None)
-        _startup_messages = (
-            await _display_messages(_startup_session)
-            if _startup_session is not None
-            else []
-        )
-        if _startup_messages:
-            # Replayed in CHUNKS with a yield between them. ``replay`` is
-            # synchronous and #164 made it far more expensive per assistant
-            # block (a fresh Rich Console + Markdown each, measured ~1.5ms
-            # against ~0.007ms for the old raw-text commit), so replaying a long
-            # transcript in one call holds the event loop for the whole repaint.
-            #
-            # That is worse than it sounds, and it is why this is chunked rather
-            # than left alone: ``_commit`` only QUEUES: the pump that drains
-            # ``output_queue`` is a task, so while replay holds the loop the
-            # pump cannot run and NOTHING paints — not even the banner
-            # committed a few lines above. The user would get a blank screen for
-            # the duration, then everything at once. Measured before chunking:
-            # 0.45s for a 600-message transcript, and a review probe put an
-            # uncompacted long-context session at ~5.5s.
-            for _offset in range(0, len(_startup_messages), _STARTUP_REPLAY_CHUNK):
-                renderer.replay(
-                    _startup_messages[_offset : _offset + _STARTUP_REPLAY_CHUNK]
-                )
-                await asyncio.sleep(0)  # let the pump paint what is ready
-            _commit(
-                Text(
-                    f"↻ Resumed session ({len(_startup_messages)} messages)",
-                    style="green",
-                )
-            )
+        # Replayed in CHUNKS with a yield between them (#165). ``replay`` is
+        # synchronous and #164 made it far more expensive per assistant
+        # block, and ``_commit`` only QUEUES: the pump that drains
+        # ``output_queue`` is a task, so while replay holds the loop NOTHING
+        # paints — not even the banner committed a few lines above. #951
+        # (ADR-0328): ``transcript.show`` paints only the newest messages
+        # by default, each chunk in one commit (one console write); it runs
+        # for an empty branch too, so ``/history`` counts what is written next.
+        await transcript.show(_startup_session)
+        if transcript.view.total:
+            _commit(transcript_view_mod.resumed_line(transcript.view))
         # #376 — pi's ``showWarning(modelFallbackMessage)``
         # (``interactive-mode.ts:1216-1217`` at ``pi@1cedd3272``): the session
         # opened on another model than the one it last ran on, and why. Here
@@ -5606,7 +5624,7 @@ async def _input_loop(
         # blocked by it.
         turn_model = getattr(harness, "current_model", None)
         if turn_model is not None and turn_refusal(turn_model) is not None:
-            # Two audiences, discriminated exactly as entry.py:5179-5195 and
+            # Two audiences, discriminated exactly as entry.py:5193-5209 and
             # the first-run wizard already do it: an EMPTY ``get_available()``
             # is the zero-credential user the wizard just spoke to, and
             # ``unsupported_message``'s "check the model id and provider

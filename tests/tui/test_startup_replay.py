@@ -221,19 +221,21 @@ async def test_chunked_replay_paints_the_same_content_as_one_call() -> None:
     fixture — the divergence only appears when the batching does.
     """
 
-    import aelix_coding_agent.tui.shell as shell_mod
+    # #951 — the chunk moved from ``shell._STARTUP_REPLAY_CHUNK`` to
+    # ``transcript_view.REPAINT_CHUNK``, the one every repaint reads.
+    import aelix_coding_agent.tui.transcript_view as view_mod
 
     marks = (_USER_MARK, _BOLD_MARK, "OMEGA_ITEM_TWO", "Resumed")
-    original = shell_mod._STARTUP_REPLAY_CHUNK
+    original = view_mod.REPAINT_CHUNK
     try:
-        shell_mod._STARTUP_REPLAY_CHUNK = 10**9  # a single call
+        view_mod.REPAINT_CHUNK = 10**9  # a single call
         whole = await _render_startup(_entries())
-        shell_mod._STARTUP_REPLAY_CHUNK = 1  # one message per call
+        view_mod.REPAINT_CHUNK = 1  # one message per call
         finest = await _render_startup(_entries())
-        shell_mod._STARTUP_REPLAY_CHUNK = original
+        view_mod.REPAINT_CHUNK = original
         shipped = await _render_startup(_entries())
     finally:
-        shell_mod._STARTUP_REPLAY_CHUNK = original
+        view_mod.REPAINT_CHUNK = original
 
     for mark in marks:
         assert mark in whole, mark

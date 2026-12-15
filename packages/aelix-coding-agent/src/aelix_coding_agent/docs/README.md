@@ -12,6 +12,10 @@ prints one. That is why every cross-directory link here is an absolute URL —
 
 - [getting-started.md](getting-started.md) — install, set a key, run, modes,
   common flags, and the interactive TUI.
+- [sessions.md](sessions.md) — where sessions are saved, opening one again
+  (`-c`, `-r`, `--session`, `/resume`), what a long one shows when it opens and
+  `/history`, the `/resume` list's cache, and archiving, removing and restoring
+  sessions (`/resume`'s Ctrl+X and Ctrl+D, `aelix sessions`).
 - [providers-and-models.md](providers-and-models.md) — selecting and
   switching models, how a `--model` string finds its provider, automatic
   retry, thinking levels, and what this build can run.

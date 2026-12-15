@@ -2933,6 +2933,57 @@ async def _dispose_startup_runtime(runtime: AgentSessionRuntime) -> None:
         await runtime.dispose()
 
 
+async def _run_root_command(command: str, argv: list[str]) -> int:
+    """Run the root command ``command`` with the arguments after it.
+
+    Each import is lazy so a plain ``aelix`` launch pays nothing for a verb it is
+    not running, and each handler is read off its module at call time.
+    """
+
+    # Issue #19 (ADR-0185) / #32-A (ADR-0186) — ``aelix extension <subcommand>``.
+    # Awaits the ASYNC dispatch directly (we are already inside the
+    # ``asyncio.run`` loop — a nested ``asyncio.run`` shim would raise) so the
+    # marketplace subcommands can ``await`` the async settings-write flush that
+    # persists ``extension_sources``.
+    if command == "extension":
+        from aelix_coding_agent.cli.extension_install import (
+            run_extension_command_async,
+        )
+
+        return await run_extension_command_async(argv)
+
+    # #101 — ``aelix docs [<topic>]`` reads the guides bundled inside the wheel.
+    # Sync, unlike ``extension`` — nothing here awaits, and that verb is async
+    # only to flush an async settings write. ``cli.docs`` pulls in
+    # ``aelix_coding_agent.help``, which globs the bundled docs directory on
+    # first use.
+    if command == "docs":
+        from aelix_coding_agent.cli.docs import run_docs_command
+
+        return run_docs_command(argv)
+
+    # #101 — ``aelix status`` reports what a launch in this directory WOULD be,
+    # without becoming one. Async, like ``extension``: it awaits the real trust
+    # resolver and the real extension loader rather than describing them.
+    if command == "status":
+        from aelix_coding_agent.cli.status import run_status_command
+
+        return await run_status_command(argv)
+
+    # #434 (ADR-0264 §4.6) — ``aelix update --models`` refreshes the model
+    # catalogs and exits.
+    if command == "update":
+        from aelix_coding_agent.cli.update_command import run_update_command
+
+        return await run_update_command(argv)
+
+    # #952 (ADR-0329) — ``aelix sessions`` lists, archives, removes to the
+    # trash, restores and prunes this directory's saved sessions.
+    from aelix_coding_agent.cli.sessions_command import run_sessions_command
+
+    return await run_sessions_command(argv)
+
+
 @_guard_startup
 async def _async_main(argv: list[str], startup: contextlib.AsyncExitStack) -> int:
     """Pi parity: ``main()`` body (``main.ts:423-716`` reduced for scope)."""
@@ -2963,50 +3014,13 @@ async def _async_main(argv: list[str], startup: contextlib.AsyncExitStack) -> in
         or (bool(command_argv) and command_argv[0] == "extension" and "--offline" in command_argv)
     )
 
-    # Issue #19 (ADR-0185) / #32-A (ADR-0186) — ``aelix extension <subcommand>``
-    # verb dispatch, BEFORE parse_args: the hand-rolled flat flag parser would
-    # swallow ``extension``/``install`` as chat-prompt positionals. A
-    # do-a-thing-and-exit action, in the spirit of the ``--list-models`` /
-    # ``--export`` early exits. Awaits the ASYNC dispatch directly (we are
-    # already inside the ``asyncio.run`` loop — a nested ``asyncio.run`` shim
-    # would raise) so the marketplace subcommands can ``await`` the async
-    # settings-write flush that persists ``extension_sources``.
-    if command_argv and command_argv[0] == "extension":
-        from aelix_coding_agent.cli.extension_install import (
-            run_extension_command_async,
-        )
-
-        return await run_extension_command_async(command_argv[1:])
-
-    # #101 — ``aelix docs [<topic>]`` reads the guides bundled inside the wheel.
-    # Same placement and same reason as ``extension`` above: BEFORE parse_args,
-    # because the flat flag parser would swallow ``docs`` and a topic name as
-    # chat-prompt positionals. Sync, unlike ``extension`` — nothing here awaits,
-    # and that verb is async only to flush an async settings write.
-    #
-    # Lazy import so a plain ``aelix`` launch pays nothing for a verb it is not
-    # running: ``cli.docs`` pulls in ``aelix_coding_agent.help``, which globs the
-    # bundled docs directory on first use.
-    if command_argv and command_argv[0] == "docs":
-        from aelix_coding_agent.cli.docs import run_docs_command
-
-        return run_docs_command(command_argv[1:])
-
-    # #101 — ``aelix status`` reports what a launch in this directory WOULD be,
-    # without becoming one. Same placement and same reason as the two above.
-    # Async, like ``extension``: it awaits the real trust resolver and the real
-    # extension loader rather than describing them.
-    if command_argv and command_argv[0] == "status":
-        from aelix_coding_agent.cli.status import run_status_command
-
-        return await run_status_command(command_argv[1:])
-
-    # #434 (ADR-0264 §4.6) — ``aelix update --models`` refreshes the model
-    # catalogs and exits. Same placement and same reason as the three above.
-    if command_argv and command_argv[0] == "update":
-        from aelix_coding_agent.cli.update_command import run_update_command
-
-        return await run_update_command(command_argv[1:])
+    # Issue #19 (ADR-0185) / #32-A (ADR-0186), #101, #434, #952 — a root command
+    # (``aelix extension``, ``docs``, ``status``, ``update``, ``sessions``) runs
+    # BEFORE parse_args: the hand-rolled flat flag parser would swallow the verb
+    # and its arguments as chat-prompt positionals. Each is a do-a-thing-and-exit
+    # action; ``_run_root_command`` says what each one is.
+    if command_argv:
+        return await _run_root_command(command_argv[0], command_argv[1:])
 
     parsed = parse_args(argv)
 

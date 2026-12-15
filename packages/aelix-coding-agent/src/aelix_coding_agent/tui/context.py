@@ -56,6 +56,7 @@ from aelix_coding_agent.extensions.widget_protocols import Component, Theme
 from aelix_coding_agent.tui import themes as theme_registry
 from aelix_coding_agent.tui.input_marks import statusline_style
 from aelix_coding_agent.tui.overlay import show_modal
+from aelix_coding_agent.tui.picker_actions import NO_ROW_ACTIONS, RowActions
 from aelix_coding_agent.tui.picker_text import _PickerText
 
 if TYPE_CHECKING:
@@ -705,6 +706,12 @@ def _resolve(future: asyncio.Future[Any], value: Any) -> None:
         future.set_result(value)
 
 
+def _highlighted_label(options: list[str], items: list[tuple[int, str]], idx: int) -> str | None:
+    """The ORIGINAL option under the cursor of a picker showing ``items``."""
+
+    return options[items[max(0, min(idx, len(items) - 1))][0]] if items else None
+
+
 class AelixKeybindings:
     """Minimal ``KeybindingsManager`` — a dict of action → key."""
 
@@ -826,6 +833,7 @@ class AelixTUIContext:
         own: bool = False,
         cancel_options: Collection[str] = (),
         on_open: Callable[[Callable[..., None]], None] | None = None,
+        actions: RowActions | None = None,
     ) -> str | None:
         """Pi-parity arrow-key select with type-to-filter (Sprint 6h₂₄).
 
@@ -884,6 +892,12 @@ class AelixTUIContext:
         same label when it is still listed) and sets one dim status line. Also
         NOT on the protocol.
 
+        ``actions`` (#952, ADR-0329; ``own`` pickers only, NOT on the protocol)
+        adds keys that act on the highlighted row after a question on the help
+        line, and take that row out of the list in place
+        (:mod:`aelix_coding_agent.tui.picker_actions`; ``/resume``'s archive and
+        remove).
+
         #179: option/detail controls are displayed by name before owned styling,
         in both paths. Newlines stay rows; filtering and width use this display
         text. The return value, detail index and cancel identity remain ORIGINAL.
@@ -899,6 +913,7 @@ class AelixTUIContext:
         options = list(options)
         displayed = [_picker_payload(option) for option in options]
         live_status: list[str] = []
+        row_actions = actions or NO_ROW_ACTIONS
 
         # Per-call mutable state. ``idx`` is into the FILTERED view, not
         # ``options`` — the filter changes the visible set so the cursor is
@@ -972,6 +987,8 @@ class AelixTUIContext:
                 )
             idx = max(0, min(state["idx"], len(items) - 1))
             state["idx"] = idx
+            # #952 V-F9: a row action's text goes when the cursor leaves its row.
+            live_status[:] = row_actions.kept(live_status, _highlighted_label(options, items, idx))
             # Scroll window so the cursor stays visible. W-review 6h₂₄ LOW-1:
             # centers cursor when interior; clamps to top/bottom near edges.
             start = max(0, min(idx - viewport // 2, len(items) - viewport))
@@ -989,7 +1006,7 @@ class AelixTUIContext:
                 # #66 item 4: brighten the typed VALUE (bold cyan); the "  ·  Filter:"
                 # label + counter stay dim (inherited from the dim-wrapped line).
                 counter += _filter_counter_suffix(state["filter"])
-            hint = "↑/↓ move · type to filter · Enter select · Esc cancel"
+            hint = row_actions.hint("↑/↓ move · type to filter · Enter select · Esc cancel")
             width = max(
                 [_visible_len(title), _visible_len(counter), _visible_len(hint)]
                 + [_visible_len(f"▸ {items[i][1]}") for i in range(start, end)]
@@ -1060,7 +1077,7 @@ class AelixTUIContext:
             counter = f"({idx + 1}/{len(items)})"
             if state["filter"]:
                 counter += _filter_counter_suffix(state["filter"])
-            hint = "↑/↓ move · type to filter · Enter select · Esc cancel"
+            hint = row_actions.hint("↑/↓ move · type to filter · Enter select · Esc cancel")
             full = option_rows(items, idx, None)
             width = max(
                 [_visible_len(title), _visible_len(counter), _visible_len(hint)]
@@ -1190,6 +1207,15 @@ class AelixTUIContext:
                     state["idx"] = 0
                     self.chrome.invalidate()
 
+            # #952: after every binding above, so a question waiting for its
+            # answer takes Enter, Esc and the rest from them (picker_actions).
+            row_actions.bind(
+                kb,
+                highlighted=lambda: _highlighted_label(options, filtered(), state["idx"]),
+                update=_update,
+                close=lambda: _resolve(result, None),
+                invalidate=self.chrome.invalidate,
+            )
             if control is None:
                 return Window(
                     FormattedTextControl(render, focusable=True, key_bindings=kb),

@@ -888,7 +888,7 @@ class SubagentProgressBridge:
         statusline — or panel — update must never be able to fail a delegation.
 
         ``set_widget(key, content)`` with no options places the widget
-        ``above_editor`` (``tui/context.py:2064-2079`` → ``chrome.set_widget(...,
+        ``above_editor`` (``tui/context.py:2090-2105`` → ``chrome.set_widget(...,
         above=True)``), which is the placement S10 asked for and ADR-0278 keeps; passing
         ``ExtensionWidgetOptions`` for the default would only add an import of a
         product-core type this file does not otherwise need.

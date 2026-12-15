@@ -42,7 +42,8 @@ async def test_build_rows_count_and_keys() -> None:
     # #238 — the ``@``-menu gitignore toggle follows the thinking controls.
     assert "respect_gitignore" in keys
     assert "check_model_catalog" in keys  # #609
-    assert len(rows) == 25
+    assert "resume_transcript" in keys  # #951
+    assert len(rows) == 26
     # Live-effect rows come first (roadmap appendix O ordering).
     assert keys[:7] == [
         "theme",
@@ -63,7 +64,7 @@ async def test_with_the_shipped_jobs_gate_the_background_jobs_row_is_one_more() 
 
     keys = [r.key for r in build_settings_rows(SettingsManager.in_memory({}))]
     assert "background_jobs" in keys
-    assert len(keys) == 26
+    assert len(keys) == 27
 
 
 async def test_rows_read_current_values_for_seeded_manager() -> None:
