@@ -1,6 +1,9 @@
 # 0132. Sprint 6h₂₄ — TUI flicker fix + arrow-key select dialog
 
-Status: Accepted (6h₂₄ shipped)
+Status: Accepted (6h₂₄ shipped). Amended 2026-12-16 by a dated note (#948): a
+table the streamed answer ends with stays in the live tail while it fits in the
+rows the chrome has for it, and past that is committed in whole rows, never past
+the line the 12-line window would have cut at.
 Date: 2026-06-04
 Pi pin: `earendil-works/pi@734e08edf82ff315bc3d96472a6ebfa69a1d8016`
 
@@ -281,3 +284,110 @@ test renames carry the "why" comments forward.
 - **Live verification**: deferred. The pump batching is deterministic per the
   fake-chrome pump tests; the select dialog is exercised by the smoke tests
   driving real chrome key bindings end-to-end.
+
+## Note (2026-12-16, #948): a table the answer ends with is held whole while it fits
+
+The 12-line window above commits a streamed answer by lines, wherever they fall.
+Rich lays a table out again on every render, so a table that grew past the window
+was cut at a line of one layout and drawn on in another. A row taller than the
+window (a cell of 900 unbroken characters) had its first lines committed before
+the row was complete: on 45a7753e, in a pty, its later cells, `LATERKIND` and
+`LATERNOTE`, reached the screen 0 times, and more `Q` were drawn than the 900 in
+the cell: 950 or 960 in each run at 80x24 and at 80x16 (four runs by the lane, four by the
+verifiers). A table whose
+header was committed before its rows arrived kept the header in the layout of the
+first rows, and a later, wider row moved every column under it. The fix was asked
+for in the owner's chat reply of 2026-12-16, "둘 다 고치세요", to the lead asking
+whether to fix #948 and #949. #948's origin is the owner's report of 2026-12-14
+("… 등으로 생략되어서 유저가 못읽게되는게 발생하는데 수정해주세요"), the
+ellipsis cut that #946 fixed.
+
+What the stream renderer does now (`tui/stream.py`, `StreamRenderer._plan`), the
+lane's design:
+
+- The render notes where it drew each top-level table, and the line each of the
+  table's body rows starts on (`_MeasuredMarkdown`, which draws the same bytes as
+  `_AelixMarkdown`, `test_measuring_a_render_draws_the_same_bytes`). A table in a
+  list item or a block quote is not noted.
+- A table is open while it is the last top-level block and nothing but the
+  source's unfinished last line follows it: that line can still become one of its
+  rows (a `-` that parses as a list item for a moment). Once a complete line
+  follows it, a blank one included, it is closed, its layout is final, and the
+  window alone decides its commits again.
+- An open table is held in the live tail while its lines, less the blank ones it
+  ends with, fit in the rows the chrome has for the tail, and never fewer than the
+  12 of the window. The chrome notes that count on every layout pass
+  (`AelixChrome.stream_room`, ADR-0287's 2026-12-16 note) and lends it to every
+  renderer while it runs (`stream.lend_tail_room`); `render.py` builds the renderer
+  where no chrome is in reach.
+- Taller than those rows, the table is committed in whole rows: the commit ends
+  at the last row start at or above the line where the window alone would end it
+  (the line count less the rows), so never past 0.1.2's cut. The header may go out
+  alone, as on 0.1.2; the last row is never committed while the table is open, and
+  a row taller than the rows stays in the tail until the rows under it fill them.
+  Measured: at every update of 325 streams (13 tables that a later row widens, at
+  five widths and five chunkings) the commits never held more lines than 45a7753e's
+  at the same update, with 9, 12, 13, 17 and 33 rows and with none; the rows
+  committed out of line with the final layout were the same as 45a7753e's in every
+  run at 12 rows or fewer, and with more rows fewer in 115 of 325 runs (130 at 33
+  rows), as many in the rest, of which 15 at 13 rows and 15 at 17 caught a
+  different row of `late-bold` (an unclosed `**` widens a column for one update,
+  and a larger room moves the commit to another row).
+- What is committed of an open table is counted in rows, keyed by the table's
+  place among the render's top-level tables, so a later render that lays those rows
+  out in more or fewer lines, or that moves the table (text above it drawn taller
+  or shorter, as a link reference defined later does), commits no row twice and
+  skips none (`test_rows_laid_out_again_by_a_wider_row_are_committed_once`,
+  `test_rows_committed_stay_counted_when_text_above_the_table_changes_height`).
+  A table whose rows the render cannot place resumes at its top, and one that is
+  gone at the line it started on: a row may then be drawn twice, never left out.
+- A table that forms under lines already committed (a delimiter row that turns
+  committed prose into a table) is committed by the window alone, as on 0.1.2.
+- Everything else commits as before. On a corpus of 14 answers (prose, code,
+  lists, headings and quotes, links, setext headings, an HTML comment, Korean, pipes
+  in prose, two small tables, three tall ones) at 40, 80 and 120 columns, streamed
+  in chunks of 1, 7 and 40 characters, 351 of 420 hashes of the commits, the tails,
+  the joined scrollback and one render are equal to 45a7753e's; the 69 that differ
+  are the three answers with a table taller than the window, and no one-render hash
+  differs. `test_a_stream_without_a_tall_table_commits_and_tails_as_before`
+  compares the commits and tails with the old algorithm.
+
+Measured: `tests/tui/test_stream_table_rows_948.py` (each cell of the
+900-character row once, in order, and the scrollback equal to one render at 80 and
+120 columns, with no room, a room of 8 and of 30 rows); the #946 sweep of seven
+tables in three contexts and up to seven chunkings at every width from 2 to 160
+(17,311 streams), where no stream drops or repeats more letters than on 45a7753e,
+110 more streams equal one render, and the letters one render shows but the
+scrollback misses fall from 18,534 to 5,876; in a pty, with a stub server, at
+80x24 and 80x16 (each cell of the tall row once on this tree, `LATERKIND` 0 times
+on 45a7753e) and at 120x40, 80x24 and 80x16 (an 11-row table whose last row widens
+a column: in one layout at 120x40 and 80x24, where 45a7753e kept its header in the
+narrow layout at all three sizes); and with `qwen/qwen3.6-35b-a3b` on OpenRouter
+at 80x24, a 21-row table whose first row holds a 150-word cell: each cell and each
+row once.
+
+Limits:
+
+- Rows already committed keep their layout. Where a table is taller than the rows
+  the chrome has for it, a later, wider row moves the columns of the rows under it
+  only (in the pty at 80x16, the 11-row table's header went out alone and kept an
+  earlier layout, as on 45a7753e; its rows did not). The header can be committed
+  alone while the first row is still growing, and keeps the columns of that
+  moment: the real-model run above drew its header with `kind` ten columns right
+  of the rows' `LATERKIND`.
+- A row taller than the rows the chrome has keeps its first lines out of view
+  until the rows under it fill those rows; they are in the scrollback once
+  committed.
+- A table in a list item or a block quote keeps the 12-line window, so the #948
+  shape can still happen there.
+- The stream keeps the width it started with when the terminal is resized
+  mid-answer, as 0.1.2 did.
+- At 15 columns or fewer a streamed table can still lose letters that one render
+  shows: at every width from 2 to 160, 225 of the sweep's 17,311 streams, at up to
+  15 columns (45a7753e: 428, at up to 26).
+
+pi keeps every line of the session and redraws all of them, clearing the
+scrollback, when a line above its viewport changes (`packages/tui/src/tui-main-screen.ts`,
+`firstChanged < prevViewportTop` then `fullRender(true)`, `earendil-works/pi@679e2fdc`).
+aelix prints what it commits above prompt-toolkit's region and cannot draw it
+again, so it holds the table instead: a divergence, stated as ADR-0235 asks.

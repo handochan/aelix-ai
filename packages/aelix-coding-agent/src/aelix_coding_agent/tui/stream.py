@@ -22,13 +22,18 @@ a queue so ordering is preserved.
 
 from __future__ import annotations
 
+import contextlib
+import dataclasses
 import io
+import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 from rich.cells import cell_len
 from rich.console import Console, ConsoleOptions, Group, RenderResult
-from rich.markdown import Markdown, TableElement
+from rich.markdown import Markdown, MarkdownElement, TableElement
+from rich.segment import Segment
+from rich.style import Style
 from rich.table import Table
 from rich.text import Text
 
@@ -252,14 +257,13 @@ def plain_lines(text: str, width: int, *, style: str = "") -> list[str]:
     return buf.getvalue().splitlines(keepends=True)
 
 
-def markdown_lines(text: str, width: int) -> list[str]:
+def markdown_lines(text: str, width: int, *, layout: _Layout | None = None) -> list[str]:
     """Markdown-render *text* at *width* into ANSI lines (``keepends=True``).
 
-    The single place this project turns assistant prose into styled output.
-    Extracted from :meth:`StreamRenderer._render_lines` for issue #164, where
-    ``EventRenderer.replay`` was committing the raw markdown SOURCE — literal
-    ``**bold**`` and literal backticks — while claiming a resumed transcript
-    "looks identical to a freshly-streamed one".
+    The single place this project turns assistant prose into styled output
+    (#164: the replay once committed the raw markdown source instead). Only the
+    stream renderer passes *layout* (#948): the render notes in it where it drew
+    its top-level tables, and draws the same bytes as without it.
 
     Returns ``[]`` for input that renders to nothing. That is not the same as
     empty input: ``<!-- hidden -->``, a link-reference definition and a footnote
@@ -277,7 +281,7 @@ def markdown_lines(text: str, width: int) -> list[str]:
     # tables render with ``box.SIMPLE`` today, so this is the one-rule pin,
     # not a fix for a box that currently downgrades.
     Console(file=buf, force_terminal=True, width=width, legacy_windows=False).print(
-        _AelixMarkdown(text), end=""
+        _AelixMarkdown(text) if layout is None else _MeasuredMarkdown(text, layout), end=""
     )
     # #177 — AFTER rendering, because rendering is where ``&#8238;`` becomes
     # U+202E (see :data:`_FORMAT_CONTROLS`), and BEFORE ``splitlines``, which
@@ -296,6 +300,8 @@ class StreamRenderer:
     :param live_window: trailing lines kept live instead of committed.
     :param min_delay/max_delay: adaptive throttle bounds (seconds).
     :param time_fn: monotonic clock; injectable for deterministic tests.
+    :param tail_room: rows the chrome can give the live tail, asked at each
+        update (#948); by default the running chrome's (:func:`lend_tail_room`).
     """
 
     def __init__(
@@ -308,21 +314,14 @@ class StreamRenderer:
         min_delay: float = 0.1,
         max_delay: float = 2.0,
         time_fn: Callable[[], float] = time.monotonic,
+        tail_room: Callable[[], int | None] | None = None,
     ) -> None:
-        # Sprint 6h₂₄ v2 — flicker fix tier 2. Defaults changed:
-        # - ``live_window`` 6 → 12: a stable-line commit triggers an
-        #   ``in_terminal`` suspend on the chrome (flicker frame); doubling the
-        #   window halves how often that happens during a long stream — by the
-        #   time text reaches 12 visible lines the assistant is usually winding
-        #   down anyway, so most streams now commit zero or one batch instead
-        #   of three to five.
-        # - ``min_delay`` 1/20 → 0.1 (20 FPS → 10 FPS floor): the floor caps
-        #   how often ``set_tail`` repaints the chrome's stream widget. Above
-        #   the human flicker threshold (~16 Hz) the eye perceives the
-        #   widget-growth + cursor-jitter as continuous "thrash" rather than a
-        #   smooth update. 10 FPS still feels live for prose; below that the
-        #   adaptive bump (render_time × 10) raises the gap further on slow
-        #   markdown renders.
+        # Sprint 6h₂₄ v2 (flicker fix tier 2) set both defaults. ``live_window``
+        # 6 → 12: each commit is an ``in_terminal`` suspend (a flicker frame), and
+        # a doubled window halves how often one comes; most streams commit zero
+        # or one batch. ``min_delay`` 1/20 → 0.1: a 10 FPS floor on how often
+        # ``set_tail`` repaints the chrome's widget, under the ~16 Hz where growth
+        # reads as thrash; the adaptive bump (render_time × 10) raises it further.
         self._commit = commit
         self._set_tail = set_tail
         self._width = max(1, width)
@@ -331,8 +330,9 @@ class StreamRenderer:
         self._min_delay = min_delay
         self._max_delay = max_delay
         self._time = time_fn
+        self._tail_room = tail_room
 
-        self._printed: list[str] = []  # lines already committed to scrollback
+        self._done = 0  # lines committed to scrollback, as the last render drew them
         self._when: float = 0.0
         self._started: bool = False
         self._stopped: bool = False
@@ -367,28 +367,328 @@ class StreamRenderer:
         self._min_delay = _clamp(render_time * 10, self._floor, self._max_delay)
 
         num_stable = len(lines) if final else max(0, len(lines) - self._live_window)
-        new_stable = lines[len(self._printed) : num_stable]
+        done, num_stable, live = self._plan(lines, num_stable, final=final)
+        new_stable = lines[done:num_stable]
         if new_stable:
             self._commit("".join(new_stable))
-            self._printed = lines[:num_stable]
+            done = num_stable
+            self._anchor = None if final else _anchor_at(self._layout, num_stable)
+        self._done = done
 
         if final:
             self._set_tail("")
             self._stopped = True
             return
-        self._set_tail("".join(lines[num_stable:]))
+        self._set_tail("".join(lines[live:]))
 
     def _render_lines(self, text: str) -> list[str]:
         # aider mdstream parity: the FULL accumulated text is re-rendered each
         # delta; only the stable prefix above the live window is committed, so
         # partial-markdown volatility (unclosed fences, forming tables) rides in
-        # the live window.
-        return markdown_lines(text, self._width)
+        # the live window. #948: the render also notes where its top-level
+        # tables and their rows are, kept only when its line count is the one
+        # the lines have (``splitlines`` also breaks at U+0085, U+001C-001E).
+        layout = _Layout()
+        lines = markdown_lines(text, self._width, layout=layout)
+        self._layout = layout if len(lines) == layout.lines else None
+        return lines
+
+    def _plan(self, lines: list[str], stable: int, *, final: bool) -> tuple[int, int, int]:
+        """#948 — this update's (first line to commit, end of the commit, first live line).
+
+        *stable* is where the commit would end by the window alone. Without an
+        open table the answer is ``(committed, stable, stable)``, as before #948.
+
+        An open table (:meth:`_Layout.open_table`) can still grow: its last row
+        may be unfinished, and a later, wider row lays every column out again.
+        It is held whole in the live tail while its lines, less the blank ones
+        it ends with (which the chrome cuts first), fit in the rows the chrome
+        has for the tail (:meth:`_budget`), so it reaches the scrollback in one
+        layout. Taller, the commit ends at the last row start at or above
+        ``budget`` lines from the end, so never past where the window alone
+        ends it (0.1.2's cut); the header may go out alone, the last row never
+        does, and a row stays live until the rows under it fill the budget.
+
+        Rows committed that way are counted in rows (``_anchor``), so a later
+        render that lays them out in more or fewer lines, or that moves the
+        table, still commits each row once. A table that forms under lines
+        already committed, or whose rows the render could not find, is
+        committed by the window alone, as before #948.
+        """
+
+        done = self._done
+        layout = self._layout
+        if layout is None:
+            return done, stable, stable
+        anchor = self._anchor
+        if anchor is not None:
+            done = layout.line_of(*anchor)
+        table = None if final else layout.open_table()
+        starts = None if table is None else table.row_starts()
+        own = anchor is not None and table is not None and anchor[0] == table.ordinal
+        if table is None or starts is None or (done > table.start and not own):
+            return done, stable, stable if anchor is None else max(stable, done)
+        top = table.start
+        budget = self._budget()
+        if done <= top and len(lines) - _blank_tail(lines) - top <= budget:
+            return done, min(stable, top), min(stable, top)
+        limit = len(lines) - budget
+        end = max([done, *(top + start for start in starts if top + start <= limit)])
+        return done, end, end
+
+    def _budget(self) -> int:
+        """#948 — the most lines a held table may keep in the live tail.
+
+        The rows the chrome has for the tail (``tail_room``, else the running
+        chrome's, :func:`lend_tail_room`), and never under ``live_window``:
+        what fits in the window was never committed before #948 either.
+        """
+
+        room = self._tail_room or (_TAIL_ROOMS[-1] if _TAIL_ROOMS else None)
+        rows = room() if room is not None else None
+        return max(self._live_window, rows or 0)
+
+    # #948 — declared at the end of the class, so the lines above keep their
+    # numbers (``render.py`` cites the throttle's). ``_layout`` is where the
+    # last render drew its tables (``None`` where its count could not be
+    # trusted); ``_anchor`` is ``(table ordinal, rows committed, table start)``
+    # while the commit ends at a row start of the open table.
+    _layout: _Layout | None = None
+    _anchor: tuple[int, int, int] | None = None
+
+
+#: #948 — the rows the chrome can give the live tail, lent while it runs.
+_TAIL_ROOMS: list[Callable[[], int | None]] = []
+
+
+@contextlib.contextmanager
+def lend_tail_room(room: Callable[[], int | None]) -> Iterator[None]:
+    """#948 — let every :class:`StreamRenderer` ask *room* how many rows its tail can have.
+
+    ``AelixChrome.run`` lends its count for as long as its application runs.
+    The renderer is built where no chrome is in reach (``render.py``), so it
+    asks here; one built with ``tail_room`` asks that instead.
+    """
+
+    _TAIL_ROOMS.append(room)
+    try:
+        yield
+    finally:
+        _TAIL_ROOMS.remove(room)
+
+
+#: #948 — CSI and OSC sequences: what a rendered line draws, less these, is its text.
+_ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+
+#: #948 — markdown-it's line ends (it reads ``\r\n`` and ``\r`` as ``\n``).
+_SOURCE_LINE_ENDS = re.compile(r"\r\n?|\n")
+
+
+def _blank_tail(lines: list[str]) -> int:
+    """How many of *lines*, from the last, draw no text (a table's bottom edge)."""
+
+    count = 0
+    for line in reversed(lines):
+        if _ESCAPES.sub("", line).strip():
+            break
+        count += 1
+    return count
+
+
+#: #948 — the meta key a measured render tags each body row of a table with.
+_ROW_KEY = "aelix.stream.row"
+
+
+class _DrawnTable:
+    """#948 — a top-level table as one render drew it.
+
+    ``ordinal`` is its place among the render's top-level tables, ``start``
+    the render's line its first row is on, ``height`` the lines it took and
+    ``source_end`` the source line after its last row (markdown-it's ``map``).
+    The render notes the line each body row starts on as it draws it.
+    """
+
+    def __init__(self, ordinal: int, start: int, source_end: int | None, rows: int | None) -> None:
+        self.ordinal = ordinal
+        self.start = start
+        self.height = 0
+        self.source_end = source_end
+        self._rows = rows
+        self._starts = [0]
+        self._in_order = True
+
+    def note_row(self, row: int, line: int) -> None:
+        """Row *row* (0 the first body row) draws on the render's *line*."""
+
+        if row == len(self._starts) - 1:
+            self._starts.append(line - self.start)
+        elif row >= len(self._starts):
+            self._in_order = False  # a row before the one above it: not a layout to rely on
+
+    def row_starts(self) -> list[int] | None:
+        """The line each row starts on, counted from ``start``, the header's first.
+
+        ``None`` when the render did not find every body row, in order; the
+        stream then commits this table by the window alone, as before #948.
+        """
+
+        found = self._in_order and self._rows is not None and len(self._starts) == self._rows + 1
+        return self._starts if found else None
+
+
+class _Layout:
+    """#948 — where one render drew its top-level tables, noted while it runs.
+
+    ``lines`` counts the line ends the render has given out so far; a table
+    takes that count as the line it starts on. ``source_lines`` is how many
+    lines of the source are complete (end in a line end).
+    """
+
+    def __init__(self) -> None:
+        self.lines = 0
+        self.source_lines = 0
+        self.tables: list[_DrawnTable] = []
+        self.drawing: _DrawnTable | None = None
+
+    def open_table(self) -> _DrawnTable | None:
+        """The table the answer ends with, if it can still change.
+
+        The last top-level table, while nothing but the source's unfinished last
+        line follows it: that line can still become one of its rows (a ``-``
+        drawn as a list item turns into ``-W99 | …``), and a complete line after
+        the table, a blank one included, ends it.
+        """
+
+        table = self.tables[-1] if self.tables else None
+        if table is None or table.source_end is None:
+            return None
+        return table if table.source_end >= self.source_lines else None
+
+    def line_of(self, ordinal: int, rows: int, start: int) -> int:
+        """The line under the first *rows* rows of the *ordinal*-th table.
+
+        Found by its place among the tables, so text above it that is drawn
+        taller or shorter than before does not lose it (a link reference
+        defined later). A table whose rows cannot be placed resumes at its top,
+        and one that is gone at the line it started on: a row may then be drawn
+        again, never left out.
+        """
+
+        if ordinal >= len(self.tables):
+            return start
+        table = self.tables[ordinal]
+        starts = table.row_starts()
+        if starts is None:
+            return table.start
+        return table.start + (starts[rows] if rows < len(starts) else table.height)
+
+
+def _anchor_at(layout: _Layout | None, line: int) -> tuple[int, int, int] | None:
+    """``(ordinal, rows above, start)`` when *line* is where a row of the open table starts.
+
+    Its top counts: rows above is 0 there, and the table stays the anchor.
+    """
+
+    table = None if layout is None else layout.open_table()
+    starts = None if table is None else table.row_starts()
+    if table is None or starts is None or line - table.start not in starts:
+        return None
+    return table.ordinal, starts.index(line - table.start), table.start
+
+
+def _tag_rows(drawn: Table | Group) -> int | None:
+    """Tag each body row of *drawn* with its index under :data:`_ROW_KEY`; the rows tagged.
+
+    A style with nothing but meta draws nothing and moves no cell, so the
+    render's bytes are the ones it draws untagged. A :class:`Group` is one
+    ``Text`` a row, the header first (:func:`_rows_as_lines`). ``None`` where a
+    row has a style of its own, which the tag would have to be merged with.
+    """
+
+    if isinstance(drawn, Group):
+        rows = drawn.renderables[1:]
+        for index, row in enumerate(rows):
+            if not isinstance(row, Text):
+                return None
+            row.stylize(Style(meta={_ROW_KEY: index}))
+        return len(rows)
+    if any(row.style is not None for row in drawn.rows):
+        return None
+    drawn.rows = [
+        dataclasses.replace(row, style=Style(meta={_ROW_KEY: index}))
+        for index, row in enumerate(drawn.rows)
+    ]
+    return len(drawn.rows)
+
+
+def _row_of(style: Style) -> int | None:
+    """The body row a segment of this *style* belongs to, if a tag says."""
+
+    row = style.meta.get(_ROW_KEY)
+    return row if isinstance(row, int) else None
+
+
+class _MeasuredTableElement(_FoldedTableElement):
+    """#948 — :class:`_FoldedTableElement` that notes where a top-level table was drawn."""
+
+    layout: _Layout | None = None
+    source_end: int | None = None
+
+    @classmethod
+    def create(cls, markdown: Markdown, token: object) -> MarkdownElement:
+        element = cls()
+        if getattr(token, "level", None) == 0 and isinstance(markdown, _MeasuredMarkdown):
+            element.layout = markdown.layout
+            where = getattr(token, "map", None)
+            element.source_end = where[1] if where else None
+        return element
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        layout = self.layout
+        for drawn in super().__rich_console__(console, options):
+            if layout is None or not isinstance(drawn, Table | Group):
+                yield drawn
+                continue
+            table = _DrawnTable(len(layout.tables), layout.lines, self.source_end, _tag_rows(drawn))
+            layout.tables.append(table)
+            layout.drawing = table
+            yield drawn
+            # Resumed once ``drawn``'s segments have all gone out through
+            # :meth:`_MeasuredMarkdown.__rich_console__`, which counted them.
+            layout.drawing = None
+            table.height = layout.lines - table.start
+
+
+class _MeasuredMarkdown(_AelixMarkdown):
+    """#948 — :class:`_AelixMarkdown` that counts the line ends it gives out into *layout*,
+    and the line each tagged table row starts on."""
+
+    elements = {**_AelixMarkdown.elements, "table_open": _MeasuredTableElement}
+
+    def __init__(self, markup: str, layout: _Layout) -> None:
+        super().__init__(markup)
+        self.layout = layout
+        layout.source_lines = len(_SOURCE_LINE_ENDS.findall(markup))
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        layout = self.layout
+        rows: dict[Style, int | None] = {}  # a row's cells share their styles
+        for item in super().__rich_console__(console, options):
+            if isinstance(item, Segment):
+                table = layout.drawing
+                if table is not None and item.style is not None:
+                    row = rows[item.style] if item.style in rows else _row_of(item.style)
+                    rows[item.style] = row
+                    if row is not None:
+                        table.note_row(row, layout.lines)
+                layout.lines += item.text.count("\n")
+            yield item
 
 
 __all__ = [
     "StreamRenderer",
     "drop_format_controls",
+    "lend_tail_room",
     "markdown_lines",
     "plain_lines",
     "space_format_controls",

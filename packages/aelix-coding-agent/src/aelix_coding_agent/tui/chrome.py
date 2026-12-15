@@ -78,7 +78,7 @@ from prompt_toolkit.layout.processors import (
 )
 from prompt_toolkit.layout.screen import WritePosition
 from prompt_toolkit.layout.utils import explode_text_fragments
-from prompt_toolkit.utils import get_cwidth
+from prompt_toolkit.utils import get_cwidth, take_using_weights
 from rich.console import Console, RenderableType
 
 from aelix_coding_agent.cli.session_labels import truncate_cells
@@ -2025,11 +2025,11 @@ class AelixChrome:
         return line
 
     def _render_widgets_above(self) -> ANSI:
-        # #668 — the spacer above the queued lines stands in for the blank rows
-        # these end with (the stream's last), so the frame keeps its height.
-        return self._render_widget_lines(
-            self._widgets_above, drop_blank_tail=self._pending_spacer_drawn()
-        )
+        # #668 the queued lines' spacer stands in for the blank rows these end with.
+        # #706 a frame with fewer rows for these than they draw gets the rows that
+        # fit: the stream's oldest go first, its newest row stays
+        # (``_rows_that_fit``; prompt-toolkit alone cut the newest).
+        return ANSI("\n".join(self._above_rows_that_fit()))
 
     def _render_pending_rows(self) -> ANSI:
         return ANSI("\n".join(self._pending_rows_drawn()))
@@ -2049,38 +2049,38 @@ class AelixChrome:
     def _settle_pending_room(self, width: int, height: int) -> None:
         """#668 — whether this frame has a row spare for the spacer above the
         queued lines and for the hint under them (the owner's "only when a row
-        is spare"), before its rows are measured (``_RoomSplit``).
+        is spare"), before its rows are measured (``_RoomSplit``); and #706/#948,
+        the rows the window above the input gets (:meth:`_note_above_room`).
 
         Each is drawn only while the frame, with it, still fits in *height*; the
-        hint goes first. A frame taller than the terminal cuts the bottom of the
-        stream's window, the tallest of its windows: drawn then, the spacer and the
-        hint pushed the newest streamed rows out of view, and a cut that landed
-        on a paragraph's blank row put two blank rows over the lines (verify r2
-        B1). A row the stream needs is not spare. How the window is cut is as
-        it was.
+        hint goes first. A frame taller than the terminal cuts the window above
+        the input, the tallest of its windows: since #706 the stream's oldest
+        rows first (``_rows_that_fit``), before it prompt-toolkit cut the newest.
+        Drawn then, the spacer and the hint took rows the stream needs, and a
+        cut that landed on a paragraph's blank row put two blank rows over the
+        lines (verify r2 B1). A row the stream needs is not spare.
+
+        What the other rows ask for is read first, the two flexible windows'
+        left out: the text of those depends on what is settled here, and
+        prompt-toolkit keeps a control's text once it has read it in a render.
         """
 
         self._pending_room = (True, True)
-        if not self._pending_rows or not (
-            self._pending_spacer or self._pending_hint_row is not None
-        ):
-            return
-        flexible = (self._stream_slot, self._pending_slot)
-        others = sum(
-            child.preferred_height(width, height).preferred
+        flexible = {id(self._stream_slot), id(self._pending_slot)}
+        dims = [
+            None if id(child) in flexible else child.preferred_height(width, height)
             for child in self._body.children
-            if not any(child is slot for slot in flexible)
-        )
-        for room in ((True, True), (True, False), (False, False)):
+        ]
+        others = sum(dim.preferred for dim in dims if dim is not None)
+        asks = self._pending_spacer or self._pending_hint_row is not None
+        rooms = ((True, True), (True, False), (False, False)) if self._pending_rows and asks else ()
+        for room in rooms:
             self._pending_room = room
-            stream = (
-                str(self._render_widgets_above().value).count("\n") + 1
-                if self._stream_slot.filter()
-                else 0
-            )
+            stream = max(1, len(self._above_rows()[0])) if self._stream_slot.filter() else 0
             pending = len(self._pending_rows_drawn()) if self._pending_slot.filter() else 0
             if others + stream + pending <= height:
-                return
+                break
+        self._note_above_room(dims, height)  # #948: and :meth:`stream_room`, every pass
 
     def text_above_pending(self) -> bool:
         """#668 — rows with text sit above the pending area (the stream, a widget),
@@ -2847,7 +2847,12 @@ class AelixChrome:
             self.app.invalidate()
 
     async def run(self) -> None:
-        await self.app.run_async()
+        # #948 — the answer's stream renderer asks the running chrome how many
+        # rows its live tail can have (``stream.lend_tail_room``).
+        from aelix_coding_agent.tui.stream import lend_tail_room
+
+        with lend_tail_room(self.stream_room):
+            await self.app.run_async()
 
     def exit(self) -> None:
         # ``app.exit()`` raises if the app is not running — harmless at teardown.
@@ -2862,6 +2867,92 @@ class AelixChrome:
     #: the exit window). Declared here, at the end of the class, so the lines
     #: above keep their numbers (gated citations name them).
     interrupt_armed: bool = False
+
+    # === #706/#948 — the rows of the window above the input =================
+
+    #: The rows the window above the input gets this frame (``None``: every row
+    #: it draws), and the rows the stream would get in it wanting more
+    #: (:meth:`stream_room`), both noted by :meth:`_note_above_room`.
+    _above_room: int | None = None
+    _stream_room: int | None = None
+
+    def stream_room(self) -> int | None:
+        """#948 — how many rows the answer's live tail can have on screen.
+
+        The rows the window above the input would get if the tail asked for
+        every row, as prompt-toolkit shares the frame out (:func:`_shares`), the
+        queued lines' optional spacer and hint left out (a row the stream needs
+        is not spare for them), less the rows the other widgets above the input
+        draw, and never under one row while the window gets any. A table the
+        answer ends with is held in the tail while it fits (``StreamRenderer``).
+        """
+
+        return self._stream_room
+
+    def _above_rows(self) -> tuple[list[str], range]:
+        """#706 — the rows the widgets above the input draw, and which are the stream's.
+
+        In the order the widgets were set, a line with a line end in it a row
+        for each part (an extension may hand ``"a\\nb"`` to ``set_widget``); with
+        the queued lines' spacer drawn, the blank rows they end with left out
+        (#668).
+        """
+
+        rows: list[str] = []
+        stream = range(0)
+        for key, slot in self._widgets_above.items():
+            drawn = "\n".join(slot).split("\n") if slot else []
+            if key == "__stream__":
+                stream = range(len(rows), len(rows) + len(drawn))
+            rows.extend(drawn)
+        if self._pending_spacer_drawn():
+            while rows and not _plain(rows[-1]).strip():
+                rows.pop()
+        return rows, range(min(stream.start, len(rows)), min(stream.stop, len(rows)))
+
+    def _above_rows_that_fit(self) -> list[str]:
+        rows, stream = self._above_rows()
+        room = self._above_room
+        return rows if room is None else _rows_that_fit(rows, stream, room)
+
+    def _note_above_room(self, dims: list[Dimension | None], height: int) -> None:
+        """#706/#948 — note ``_above_room`` and :meth:`stream_room` for this frame.
+
+        *dims* are the frame's rows' asks, ``None`` for the window above the
+        input and the pending area, whose rows are counted here as drawn.
+        """
+
+        children = self._body.children
+        above = children.index(self._stream_slot)
+        shown = bool(self._stream_slot.filter())
+        pending_shown = bool(self._pending_slot.filter())
+        rows, _stream = self._above_rows()
+
+        def share(want: int, pending: int, total: int) -> int:
+            asks = [
+                dim
+                if dim is not None
+                else _asks(want if index == above else pending if pending_shown else 0)
+                for index, dim in enumerate(dims)
+            ]
+            return _shares(asks, total)[above]
+
+        drawn = len(self._pending_rows_drawn())
+        self._above_room = share(max(1, len(rows)) if shown else 0, drawn, height)
+        if not shown:
+            return  # #948 verify r2 F1: a frame the CPR hold blanks lends no room of 0
+        total = self.app.output.get_size().rows
+        hint = self._pending_hint_row
+        least = len(self._pending_rows) - (
+            1 if hint is not None and 0 <= hint < len(self._pending_rows) else 0
+        )
+        full = share(total if shown else 0, least, total)
+        widgets = sum(
+            len("\n".join(slot).split("\n"))
+            for key, slot in self._widgets_above.items()
+            if key != "__stream__" and slot
+        )
+        self._stream_room = max(min(full, 1), full - widgets)
 
     # === #632 (ADR-0280) — the bottom pin ===================================
 
@@ -3190,6 +3281,72 @@ def _ends_on_blank_row(console: Console, renderable: object) -> bool:
         if paints and segment.text and style is not None and (style.bgcolor or style.reverse):
             return False
     return True
+
+
+def _asks(rows: int) -> Dimension:
+    """What a window that draws *rows* rows and no more asks of the frame."""
+
+    return Dimension(min=0, max=rows, preferred=rows)
+
+
+def _shares(dims: list[Dimension], height: int) -> list[int]:
+    """#706 — the rows prompt-toolkit's ``HSplit`` gives each of *dims* out of *height*.
+
+    Its ``_divide_heights`` (prompt-toolkit 3.0.52) up to the preferred sizes:
+    every child its minimum, then a row at a time to each in turn, by weight,
+    while it is under its preferred size, until the rows run out; where the
+    minimums do not fit it draws none of them. What it hands out past the
+    preferred sizes goes to children that can grow past theirs, never to a
+    ``dont_extend_height`` window such as the one above the input. The padding
+    windows it puts between children take no row and leave the turns as they
+    are. Measured against the window's own ``render_info`` in
+    ``tests/tui/test_stream_table_rows_948.py``.
+    """
+
+    sizes = [dim.min for dim in dims]
+    if sum(sizes) > height:
+        return [0] * len(dims)
+    stop = min(height, sum(dim.preferred for dim in dims))
+    turns = take_using_weights(list(range(len(dims))), [dim.weight for dim in dims])
+    while sum(sizes) < stop:
+        index = next(turns)
+        if sizes[index] < dims[index].preferred:
+            sizes[index] += 1
+    return sizes
+
+
+def _rows_that_fit(rows: list[str], stream: range, room: int) -> list[str]:
+    """#706 — *rows*, the widgets above the input, cut to the *room* rows they get.
+
+    What goes first: the blank rows the stream's text ends with (the line end
+    the output pump splits into one, a table's blank bottom edge), then the
+    stream's oldest rows, down to its newest; then the other widgets' rows,
+    from the bottom up, as 0.1.2 cut them; the newest answer row last. Before
+    #706 prompt-toolkit cut the window's bottom rows: a steering line or a
+    ``!`` block under the stream hid what the model was writing. pi draws the
+    whole screen as one list and keeps its bottom rows in view
+    (``packages/tui/src/tui-main-screen.ts``,
+    ``previousViewportTop = Math.max(0, bufferLength - height)``).
+    """
+
+    excess = len(rows) - max(0, room)
+    if excess <= 0:
+        return rows
+    gone: set[int] = set()
+    last = stream.stop
+    while excess and last > stream.start and not _plain(rows[last - 1]).strip():
+        last -= 1
+        gone.add(last)
+        excess -= 1
+    first = stream.start
+    while excess and first < last - 1:
+        gone.add(first)
+        first += 1
+        excess -= 1
+    widgets = [i for i in reversed(range(len(rows))) if i not in gone and not first <= i < last]
+    for index in [*widgets, *range(first, last)][:excess]:
+        gone.add(index)
+    return [row for index, row in enumerate(rows) if index not in gone]
 
 
 __all__ = ["AelixChrome", "BlankRowAbove", "SoftWrapped"]

@@ -12,7 +12,9 @@ a shell command that runs after it (D6), and the default theme's footer keeps
 Amended 2026-11-04 by dated notes: #667 (D2, a paste beginning with `/`), #670
 (D4 and Limits, no `@` menu in shell mode), #682 (D1, the hint while aelix is
 stopped), #668 (D6 and Limits, queued steering and follow-up lines in the
-pending area).
+pending area). Amended 2026-12-16 by a dated note: #706 (D6, a frame taller than
+the terminal cuts the stream's oldest rows first, so the newest streamed row and
+the widgets above the input stay on screen).
 Date: 2026-11-03
 Issue: #596. The prototype hand-back, with what pi and Claude Code do and the
 three options: `.omc/specs/596-proto-report.md`; the grids the owner compared:
@@ -188,6 +190,49 @@ prompt has a line above and below it.
      leaves last. How that window is cut
      did not change: with three or more lines, or tall blocks, the cut can
      still take the newest streamed row, as it did before the spacer.
+     *2026-12-16 note (#706):* the window is cut by aelix now, so the rows it
+     keeps are the newest streamed rows and the widgets' rows. On every layout
+     pass the chrome works out how many rows prompt-toolkit will give the window
+     above the input (`AelixChrome._settle_pending_room`; `chrome._shares`
+     repeats how `HSplit` shares the rows out in prompt-toolkit 3.0.52: each
+     window its minimum, then a row at a time to each in turn up to what it
+     asks) and draws only that many (`chrome._rows_that_fit`), cut in this
+     order: the blank rows the stream ends with (the last, empty row the output
+     pump splits off the tail's line end, a table's blank bottom edge), then the
+     stream's oldest rows down to its newest one, then the other widgets' rows
+     (an extension's `set_widget`, the panel of agents still running) from
+     their bottom up, as prompt-toolkit cut that window before, and the newest
+     answer row last. So a widget keeps its rows as on 45a7753e while the
+     window holds them and one answer row; where it cannot, the widget loses
+     its bottom rows and the newest answer row stays. A widget line with line
+     ends in it counts a row for each part. pi keeps the bottom of its screen
+     in view (`packages/tui/src/tui-main-screen.ts`, `previousViewportTop =
+     Math.max(0, bufferLength - height)`, `earendil-works/pi@679e2fdc`). The
+     same pass notes the rows the stream can use (`AelixChrome.stream_room`,
+     which the stream renderer reads, ADR-0132's 2026-12-16 note, #948): the
+     rows the window would get if the stream asked for every row, the queued
+     lines' spacer and hint left out (a row the stream needs is not spare for
+     them) and the queued lines and `!` blocks counted as they are shared out,
+     less the other widgets' rows, never under one. Measured in the chrome,
+     from the window's own `render_info` (`tests/tui/test_stream_table_rows_948.py`):
+     at 80x24, 80x16, 80x9 and 120x40 the window holds exactly the room's
+     newest rows, with the pump's empty last row or without it; at 80x16 under
+     eight pending rows the room is 4, the rows the window gets; at 80x24 the room
+     with one steering line, its spacer and its hint is the room with the line
+     alone. In a pty with a stub server, while an answer paused after its 30th
+     line: at 80x24 under five queued lines 45a7753e showed lines 25 to 29 and
+     this shows 25 to 30; at 80x16 under three, 45a7753e showed 25 and 26 and
+     this shows 28 to 30. A 6-row widget set before a 25-row table that paused after
+     row `R21`: at 120x40 under five queued lines both trees show the widget
+     whole and `R21`; at 80x24 under five, both show the widget whole,
+     45a7753e over `R11` to `R15` and this over `R17` to `R21`; at 80x16 under
+     three, 45a7753e shows the widget's first five rows and no answer row, this
+     its first four and `R21`; at 80x9 under one, 45a7753e shows `PANEL1`, this
+     `R21`. A 23-column table that fits the room exactly at 80x24 (16 lines) is
+     on screen whole, `FIRSTHDR` included, where 45a7753e's screen started at
+     its second line; at 80x9 the one row the window gets shows "Newest
+     answer.", the newest text, where 45a7753e showed "Paragraph 1 of the
+     answer.".
    - **When nothing holds the session any more, the finished blocks move into the
      transcript and their records are written, at one settle point**, oldest
      first: the command line over all of its output, then what the model gets of

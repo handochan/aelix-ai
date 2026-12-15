@@ -1065,7 +1065,9 @@ async def test_the_spacer_and_the_hint_take_a_row_only_while_the_frame_has_one_s
         assert drawn(full) == (["Line 1", "", "Line 2"], ["", "Steering: x", _HINT])
         assert drawn(full - 1) == (["Line 1", "", "Line 2"], ["", "Steering: x"])
         assert drawn(full - 2) == (["Line 1", "", "Line 2"], ["Steering: x"])
-        assert drawn(full - 3) == (["Line 1", "", "Line 2"], ["Steering: x"])
+        # #706: a row short, the stream's window is given the rows it gets, its
+        # oldest row cut, its newest kept (before, prompt-toolkit cut "Line 2").
+        assert drawn(full - 3) == (["", "Line 2"], ["Steering: x"])
         assert drawn(full) == (["Line 1", "", "Line 2"], ["", "Steering: x", _HINT])
 
         # A stream that ends with a blank row: the spacer takes that row's place,
@@ -1074,7 +1076,9 @@ async def test_the_spacer_and_the_hint_take_a_row_only_while_the_frame_has_one_s
         full, drawn = frame_at(["Line 1", "", "Line 2", ""], [steer, _DIM.format(_HINT)])
         assert drawn(full) == (["Line 1", "", "Line 2"], ["", "Steering: x", _HINT])
         assert drawn(full - 1) == (["Line 1", "", "Line 2"], ["", "Steering: x"])
-        assert drawn(full - 2) == (["Line 1", "", "Line 2", ""], ["Steering: x"])
+        # (#706: the window's text is the rows it is given, so that blank row,
+        # one more than the frame has, is cut here rather than by prompt-toolkit.)
+        assert drawn(full - 2) == (["Line 1", "", "Line 2"], ["Steering: x"])
 
         # The ``!`` blocks' own rows are never left out, only the hint's.
         full, drawn = frame_at(["Line 1"], [steer, _DIM.format(_HINT), "! echo hi", "hi"])
