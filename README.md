@@ -374,8 +374,8 @@ install line's versions layout and its constraints still leave open (#934 and #9
 ADR-0322 and ADR-0324), what `aelix --update` and its dialog leave open (#124,
 ADR-0323), and what this release's changes leave open: streamed tables and short
 terminals (#948 and #706, ADR-0132 and ADR-0287), the bounded repaint of a long
-session and the resume pickers' cache (#951, ADR-0328), archiving and removing
-sessions (#952, ADR-0329), and thinking levels set by a host or an extension
+session and the resume pickers' cache (#951, ADR-0328), archiving, removing and
+restoring sessions (#952, ADR-0329), and thinking levels set by a host or an extension
 (#949, ADR-0239). Windows is experimental ([Platform support](#platform-support)).
 
 #### In everyday use
