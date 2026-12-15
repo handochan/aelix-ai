@@ -1,6 +1,6 @@
 # 0239. The level was never written down, so every resume started from `off`
 
-Status: Accepted (2026-09-08) — amended 2026-10-08 (#376): decision 7 superseded, the model is restored too — amended 2026-10-14 (#413): a new session records the model it starts on — amended 2026-10-14 (#412): a route-less `/agents use` (no `model:`/`provider:` of the profile applies, or `--none`) keeps the restored model and writes no model record — amended 2026-10-14 (#286, narrowed 2026-10-15): every mode applies `defaultThinkingLevel`, clamped to the model; what a launch records is unchanged but where a `session_start` handler sets the level or the model; decision 5 retired — amended 2026-10-22 (#415): RPC `set_model` and `cycle_model` record the pick, fire `model_select` and fit the level to the model — amended 2026-10-26 (#397): a fitted `off` on a model that cannot switch reasoning off lands on a level the model takes; an explicit `off` stays unfitted — amended 2026-11-03 (#654, ADR-0286): decision 8's conversation is asked of the branch, not the file — amended 2026-11-04 (#679): `/reload` keeps the live model and level, as pi's does (decision 3, Limits) — amended 2026-11-09 (#709, owner decision): `--continue` opens only a session with a conversation, as pi's does; a level changed in a launch that never prompted comes back through `--session` or `defaultThinkingLevel`, not `--continue` (decision 6's note)
+Status: Accepted (2026-09-08) — amended 2026-10-08 (#376): decision 7 superseded, the model is restored too — amended 2026-10-14 (#413): a new session records the model it starts on — amended 2026-10-14 (#412): a route-less `/agents use` (no `model:`/`provider:` of the profile applies, or `--none`) keeps the restored model and writes no model record — amended 2026-10-14 (#286, narrowed 2026-10-15): every mode applies `defaultThinkingLevel`, clamped to the model; what a launch records is unchanged but where a `session_start` handler sets the level or the model; decision 5 retired — amended 2026-10-22 (#415): RPC `set_model` and `cycle_model` record the pick, fire `model_select` and fit the level to the model — amended 2026-10-26 (#397): a fitted `off` on a model that cannot switch reasoning off lands on a level the model takes; an explicit `off` stays unfitted — amended 2026-11-03 (#654, ADR-0286): decision 8's conversation is asked of the branch, not the file — amended 2026-11-04 (#679): `/reload` keeps the live model and level, as pi's does (decision 3, Limits) — amended 2026-11-09 (#709, owner decision): `--continue` opens only a session with a conversation, as pi's does; a level changed in a launch that never prompted comes back through `--session` or `defaultThinkingLevel`, not `--continue` (decision 6's note) — amended 2026-12-16 (#949): `set_thinking_level` refuses a value that is not one of the seven levels as written, before it sets, fires or records anything; RPC answers `success: false`, an extension's call raises
 Date: 2026-09-08
 Superseded by: [ADR-0263](0263-configured-request-auth-before-new-prompt-records.md)
 (2026-10-12, #416: decision 5's header/token/ADC limit and decision 6's
@@ -1213,3 +1213,87 @@ would send the lowest level everywhere. In-session `/agents use` does fit the le
 (`agents/service.py`), a profile's `off` included, so there it lands on the floor too. Fitting
 the launch flag as well was considered and not done: it changes a working request into one the
 catalog's floor must get right, on rows (OpenAI's own API, Copilot) the test key cannot reach.
+
+## Amendment 2026-12-16 (#949): the setter refuses a value that is not a level
+
+#582 made the TUI's `/thinking <level>` refuse a string that names no level. It left the
+two other ways into `AgentHarness.set_thinking_level`: RPC `set_thinking_level` and an
+extension's `set_thinking_level`. The owner, 2026-12-16, of #948 and #949: "둘 다
+고치세요" ("fix both"). Refusing the value rather than clamping it, as pi does, is the
+lead's call for the 0.1.3 batch.
+
+**Measured on `45a7753e`** (the v0.1.2 release commit): a harness at `low` with an
+in-memory session and a `stream_fn` that records each request's `reasoning`, driven
+through `run_rpc_mode` and through an extension loaded by `load_extensions`
+(`.omc/specs/release-013/949/probe_claim.base.out`). RPC `set_thinking_level` with
+`banana`, `HIGH`, `5`, `null` or `["x"]` was answered `success: true`. `get_state` then
+said that value, the session recorded it as a `thinking_level_change`, and the next
+request's `reasoning` was that value. An extension's `set_thinking_level("banana")`
+returned and did the same.
+
+### Decision
+
+1. **`AgentHarness.set_thinking_level` refuses any value outside
+   `EXTENDED_THINKING_LEVELS`, exactly as written.** `off`, `minimal`, `low`, `medium`,
+   `high`, `xhigh` and `max` are taken; `HIGH`, ` high`, `none` and a value that is not a
+   string are not. The setter raises `AgentHarnessError("invalid_argument")` before it
+   assigns, fires `thinking_level_select`, or queues or appends a record, in a turn as
+   between turns. The message is `Unknown thinking level "<value>". Valid levels: off,
+   minimal, low, medium, high, xhigh, max`. The value is quoted without its steering
+   characters and cut at 64 characters; a value that is not a string is named by its
+   type. Decisions 1 and 2 above are unchanged for a level.
+2. **RPC answers the command `success: false` with that message**, as `set_steering_mode`
+   answers its `ValueError`, and `get_state` keeps the level it had. A
+   `thinking_level_select` handler's raise still leaves the handler and is answered by
+   the dispatcher with its own message, as before.
+3. **An extension's call raises in the extension.** The binding checks the value before
+   it schedules the setter, because the setter runs there as a pinned task whose
+   exception is only logged (this ADR's Consequences).
+4. **A level the model does not offer is not refused.** `xhigh` on a model without it is
+   stored, recorded and sent as set, and the adapter clamps it when it builds the
+   request. Whether to refuse or clamp that one is #255's question.
+
+### Divergences from pi (ADR-0235: recorded, not argued)
+
+- pi's `setThinkingLevel` (`agent-session.ts` at `pi@679e2fdcf`) clamps any level its
+  model does not list with `clampThinkingLevel`, which answers a value that is not a
+  level with the model's first level. pi records that level and fires
+  `thinking_level_select` when it differs from the current one (`isChanging`), and its RPC
+  handler answers success. aelix tells the caller
+  that sent the wrong value instead.
+- No case folding in the harness. The TUI lower-cases what a person types (#582); a host
+  or an extension that sends `HIGH` is refused.
+
+### Not changed
+
+- The launch and resume seams assign the level and never call the setter. A session that
+  0.1.2 recorded `banana` into still resumes, at the model's first level, and a
+  `defaultThinkingLevel` of `banana` is read as no default, so the launch starts where it
+  would with none: `off`, fitted to the model (`minimal` on `openai/gpt-5-nano`, which
+  cannot switch reasoning off; `.omc/specs/release-013/949/verify-r1/live/default.out`).
+  Both are as on `45a7753e`, and in both a later `set_thinking_level` with a level
+  is answered and recorded (`test_a_session_0_1_2_recorded_banana_into_resumes_at_the_models_first_level`,
+  `test_a_default_thinking_level_of_banana_starts_at_off`, through the real `_async_main`
+  with `--mode rpc` on `claude-haiku-4-5`).
+- `--thinking`, an agent profile's `thinking:` and a delegated child's level are checked
+  against `VALID_THINKING_LEVELS` where they are read, as before. `AgentHarnessOptions`'s
+  `thinking_level`, an embedder's constructor value, is not checked.
+- `RpcClient.set_thinking_level` drops the answer, as pi's `RpcClient` does, so a Python
+  program that drives aelix through it is not told (read from the code, not run). Its
+  siblings `set_steering_mode` and `set_follow_up_mode` drop theirs the same way.
+
+### Consequences
+
+- The rows are in `tests/test_thinking_level_refused_949.py`. 34 of its 42 fail on
+  `45a7753e`: the setter and extension rows with `DID NOT RAISE`, the RPC rows on a
+  `success: true` answer, and the two launch rows on the `banana` answer after their
+  start level held. The 8 that pass there are the rows that set a level.
+- The real `aelix --mode rpc` of each commit, against a local OpenAI-compatible
+  recorder with model `m1` at `off`, answered `banana` with `success: true` on
+  `45a7753e` (`get_state` `banana`, one `banana` record) and with `success: false` on
+  this change (`get_state` `off`, no record). That one's `--continue` over the
+  `45a7753e` session started at `off` and then set `medium`
+  (`.omc/specs/release-013/949/live.out`, rows A to C).
+- `tests/test_harness_prompt_holds_the_turn_through_its_tail.py` used the string `x` as a
+  level in four tests (three call sites, one of them a helper two tests share); they use
+  `high` now.

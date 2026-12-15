@@ -3297,10 +3297,10 @@ class AgentHarness:
         session append. And it is gated on an actual CHANGE (pi's ``isChanging``)
         so re-selecting the live level in the picker does not grow the JSONL.
         Divergence from pi, which appends BEFORE the emit and appends the
-        CLAMPED level: this setter does not clamp today, and the restore seams
-        clamp instead (ADR-0235, ADR-0239).
+        CLAMPED level: this setter does not clamp, and refuses a non-level (#949,
+        :func:`_refuse_a_non_level`); the restore seams clamp (ADR-0235, ADR-0239).
         """
-
+        _refuse_a_non_level(level)
         previous = self._state.thinking_level
         self._state.thinking_level = level
         if self._phase == "turn":
@@ -5261,8 +5261,8 @@ class AgentHarness:
         return level if level is not None else "off"
 
     def _action_set_thinking_level(self, level: str) -> None:
-        """Pi parity ``ExtensionAPI.setThinkingLevel`` + §E.2 GC pin."""
-
+        """Pi parity ``ExtensionAPI.setThinkingLevel`` + §E.2 GC pin; a non-level raises (#949)."""
+        _refuse_a_non_level(level)
         loop = self._ensure_loop()
         task = loop.create_task(self.set_thinking_level(level))
         self._pin_task(task)
@@ -8063,3 +8063,43 @@ def _refuses_a_trigger(gate: str | None) -> bool:
     """
 
     return gate is not None and not isinstance(gate, TurnSeal)
+
+
+def _refuse_a_non_level(level: object) -> None:
+    """#949 — raise unless ``level`` is one of the seven thinking levels, exactly as written.
+
+    :meth:`AgentHarness.set_thinking_level` calls it first, before it assigns, fires
+    ``thinking_level_select`` or records anything. Measured on ``45a7753e`` before it: RPC
+    ``set_thinking_level`` and an extension's ``set_thinking_level`` with ``banana`` (or
+    ``HIGH``, ``5``, ``null``) answered success, wrote it to the session as a
+    ``thinking_level_change`` and sent it as the next request's ``reasoning``. The
+    extension binding (:meth:`AgentHarness._action_set_thinking_level`) calls it too, before
+    it schedules the setter: that task's exception is only logged (``_pin_task``,
+    ADR-0239), so an extension would never see the refusal.
+
+    The vocabulary is :data:`aelix_ai.models.EXTENDED_THINKING_LEVELS`, case included:
+    ``HIGH`` is refused here, and the TUI's ``/thinking`` folds what a person types before
+    it calls the setter (#582). A level the live model does not offer (``xhigh`` where it
+    has none) is not refused: it is stored and clamped on the way out, as before; refusing
+    or clamping that one is #255's question. pi's ``setThinkingLevel`` clamps a non-level
+    to the model's first level and records that; ADR-0239's #949 amendment records the
+    divergence.
+
+    The message quotes a string with its steering characters removed and at most 64 of its
+    characters (:func:`aelix_ai.utils.terminal_text.safe_for_terminal`), names a value
+    that is not a string by its type, and lists the levels.
+    """
+
+    from aelix_ai.models import EXTENDED_THINKING_LEVELS
+
+    if isinstance(level, str) and level in EXTENDED_THINKING_LEVELS:
+        return
+    from aelix_ai.utils.terminal_text import safe_for_terminal
+
+    if isinstance(level, str):
+        named = f'Unknown thinking level "{safe_for_terminal(level, max_chars=64)}"'
+    else:
+        kind = safe_for_terminal(type(level).__name__, max_chars=64)
+        named = f"A thinking level is a string, not {kind}"
+    valid = ", ".join(EXTENDED_THINKING_LEVELS)
+    raise AgentHarnessError("invalid_argument", f"{named}. Valid levels: {valid}")

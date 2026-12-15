@@ -175,17 +175,18 @@ Delegating from a tool the model calls: see [agent-profiles](agent-profiles.md#e
 
 The handle exposes more than tools and commands. The most useful members:
 
-| Member                              | Purpose                                                  |
-| ----------------------------------- | -------------------------------------------------------- |
-| `register_tool(tool)`               | Register an `AgentTool`.                                 |
-| `register_command(name, *, handler, description=None)` | Register a slash command.             |
+| Member | Purpose |
+| --- | --- |
+| `register_tool(tool)` | Register an `AgentTool`. |
+| `register_command(name, *, handler, description=None)` | Register a slash command. |
 | `register_setting(name, *, label, get_value, set_value, description="", kind="bool", minimum=None, maximum=None)` | Contribute an extension-owned global row to `/settings`. |
 | `register_provider(name, config)` / `unregister_provider(name)` | Register / drop a model provider. A `config.models` map surfaces in `/model` (once a credential is stored) and is selectable at launch — `--model <name>/<id>` or `--provider <name> --model <id>`. |
 | `register_login_provider(provider)` / `unregister_login_provider(id)` | Add / drop a custom `/login` method with your own credential flow (see [extension-providers.md](extension-providers.md#custom-providers-with-their-own-login-method)). |
 | `register_api_adapter(api, stream_fn)` / `unregister_api_adapter(api)` | Register a custom wire-protocol adapter for an endpoint config can't express (see [extension-providers.md](extension-providers.md#when-config-isnt-enough--a-custom-wire-adapter)). |
 | `register_flag(...)` / `get_flag(name)` | Declare a flag / read its value (bool, str, or `None`). A user sets one on the command line — see [Flags](#flags). |
-| `on(...)`                           | Subscribe to a typed hook event (e.g. the tool-call lifecycle). |
-| `get_active_tools()` / `get_system_prompt()` | Inspect the running agent.                      |
+| `on(...)` | Subscribe to a typed hook event (e.g. the tool-call lifecycle). |
+| `get_active_tools()` / `get_system_prompt()` | Inspect the running agent. |
+| `get_thinking_level()` / `set_thinking_level(level)` | Read / set the thinking level. `level` is `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`, as written: anything else, `HIGH` included, raises `AgentHarnessError` in your call and sets nothing (#949). |
 | `set_active_tools(names)` / `get_all_tools()` | Choose which registered tools are on. It can only NARROW what the run allows: a tool `--exclude-tools` removed, one `--no-tools` / `--tools` / `--no-builtin-tools` or an agent profile locks off, or one the user turned off in `defaultTools` (`/tool`) is left off without an error; an unknown name raises. See [tools.md](tools.md). |
 | `append_entry(custom_type, data=None)` | Record a `CustomEntry` in the session file. The model never sees it. Name it with your own `custom_type` (the `aelix.` namespace is for first-party records) and keep `data` to JSON values: lists rather than tuples, string keys, finite floats. See ADR-0242. |
 

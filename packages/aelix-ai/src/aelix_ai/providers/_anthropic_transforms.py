@@ -565,8 +565,8 @@ def clamp_reasoning(level: str, budgets: dict[str, int] | None = None) -> str:
     Divergence from pi ``clampReasoning`` (simple-options.ts:22-24), which
     returns ``"high"`` for ``"xhigh"``: #250 gives ``xhigh`` its own budget
     row, so the only job left is rejecting spellings the table cannot
-    resolve. Unvalidated levels do arrive — ``set_thinking_level``
-    (harness/core.py) assigns without validation and
+    resolve. ``stream_anthropic`` fits every level to the model first, so an
+    unvalidated one arrives only from a direct caller of this module, and
     :class:`SimpleStreamOptions.reasoning` is a public ``str | None``. Until
     #258 the one that really showed up was ``"off"``, because
     :func:`resolve_anthropic_thinking` gated on ``if not reasoning`` and

@@ -20,6 +20,24 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
 
 ## [Unreleased]
 
+### Fixed
+
+- **RPC `set_thinking_level` and an extension's `set_thinking_level` refuse a value
+  that is not a thinking level (#949, ADR-0239).** In 0.1.2 they took any value
+  (`banana`, `HIGH`, `5`, `null`), answered success, wrote it into the session and sent
+  it as the next request's reasoning level; measured on `45a7753e` through
+  `run_rpc_mode` and through a loaded extension. Now a value other than `off`,
+  `minimal`, `low`, `medium`, `high`, `xhigh` or `max`, exactly as written, is answered
+  `success: false` with `Unknown thinking level "banana". Valid levels: …` over RPC and
+  raises `AgentHarnessError` in the extension's call, and the level, the session and
+  the next request stay as they were (`tests/test_thinking_level_refused_949.py`). pi
+  clamps such a value to the model's first level instead. A level the model does not
+  offer, such as `xhigh` on a model without it, is still set and clamped when the
+  request is built (#255). A session that 0.1.2 recorded such a value into still
+  resumes, at the model's first level, and a `defaultThinkingLevel` that is not a level
+  still starts as with no default, `off` fitted to the model (the same test file, through
+  `--mode rpc`).
+
 ## [0.1.2] - 2026-12-14
 
 Cut as the tag `v0.1.2` (distribution version `0.1.2`): on 2026-12-14 the owner
