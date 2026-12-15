@@ -64,7 +64,7 @@ limitations* describes the same issues at more length, beside its standing limit
 before it; no issue line is new. The groups for the extensions the install line
 carries (#926), the install line's versions layout and constraints (#934, #932)
 and `aelix --update` (#124) are 0.1.2's, unchanged but one line, whose uv 0.13.15
-measurement now names 0.1.2's upgrade check, where it was made. Four groups are new
+measurement now names the upgrade checks of 0.1.2 and 0.1.3, which both made it. Four groups are new
 in 0.1.3, each taken from the ADR it names: what streamed tables and a short
 terminal still leave (#948 and #706: ADR-0132's and ADR-0287's notes of
 2026-12-16), what the bounded repaint of a long session and the resume pickers'
@@ -203,7 +203,7 @@ and what the thinking-level check leaves (#949: ADR-0239's amendment of
   directory`, with `--reinstall` too), and `uv tool upgrade --all` passes over aelix
   (uv 0.11.19 and 0.13.12 on macOS with no session open, measured for #464, now
   closed: ADR-0322's note of 2026-12-02). uv 0.13.15 exits 2 there, with the same
-  message and nothing changed (Linux docker, 0.1.2's upgrade check). The
+  message and nothing changed (Linux docker, the upgrade checks of 0.1.2 and 0.1.3). The
   extensions stay because nothing changes. Re-run the install line instead, or `aelix --update`, which runs it for
   such an install (ADR-0323). Do not make that directory again: with it there, uv
   0.11.19's `uv tool upgrade aelix` changed the current version's environment in

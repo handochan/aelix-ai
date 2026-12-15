@@ -336,6 +336,59 @@ from an install made by the line before #934 with a session open, on Windows (bo
 shells), ubuntu and macOS. The 0.1.0 results below predate it: their install-line
 routes rebuilt one tool environment in place.
 
+**0.1.2 → 0.1.3 (2026-12-16).** The check was repeated from the published v0.1.2
+(installed from its Release by its own install.sh) to the 0.1.3 candidate `cc2b4c26`,
+up, down and up again, on macOS (uv 0.11.19) and in Linux docker (Ubuntu 24.04, uv
+0.13.15 bootstrapped by the line), with 0.1.2's harness kept whole and 75 checks per
+OS added for #952, #951 and #949, a scratch `HOME`, `XDG_DATA_HOME`, `UV_TOOL_DIR`,
+`UV_TOOL_BIN_DIR`, `UV_CACHE_DIR` and `TMPDIR`, and a stub model on 127.0.0.1. Both
+passed 436 of 436 checks. The first run failed 3 checks on each OS, all in the
+harness (two read a resumed TUI's line from the screen instead of the scrollback, one
+matched another provider's row by substring); they were fixed and the run repeated.
+The candidate was built from `git archive cc2b4c26`; the commits tagged after it
+changed only the CHANGELOG, the READMEs, RELEASING.md, an ADR and two tests. Windows
+was not run through this harness.
+
+- A v0.1.2 TUI held open across the candidate's install line kept running from
+  `versions/0.1.2` and answered a turn after the switch; the line said `1 open aelix
+  process(es) keep running 0.1.2 until you restart them`. After that TUI quit, the
+  downgrade built v0.1.2 in `versions/0.1.2.1` and deleted `versions/0.1.2`.
+- v0.1.2's plain, delegated and continued sessions continue on 0.1.3, and 0.1.3's
+  sessions, child files and job records continue on v0.1.2, with no message off the
+  chain. After the downgrade every configuration file and every
+  `.aelix-list-cache.json` is byte-identical to what 0.1.3 left, and each of the 24
+  session files still starts with 0.1.3's bytes.
+- A 262-message session written by v0.1.2 resumes on 0.1.3 with `Resumed session (262
+  messages, the last 100 shown)`, and `/history all` paints it whole.
+- After the re-upgrade, `aelix sessions list --all` shows the archived and the
+  trashed session; `aelix sessions restore` brings both back with their agents'
+  folders, the archived one with the turn v0.1.2 appended, and `aelix sessions
+  empty-trash --yes` deletes only what is in the trash.
+- `uv tool upgrade aelix` over an install-line install fails on the line's deleted
+  `--find-links` directory and changes nothing: exit 1 with uv 0.11.19 (macOS), 2
+  with uv 0.13.15 (Linux), as in 0.1.2's check. Over a PyPI install of 0.1.2, with
+  0.1.3 offered through `UV_FIND_LINKS`, it installs 0.1.3 on the same interpreter.
+- Git and wheel extensions installed with v0.1.2's `aelix extension install` are
+  carried by the line to 0.1.3 and back, are named in each receipt's requirements
+  and bind each way.
+
+What v0.1.2 does with what only 0.1.3 writes:
+
+| 0.1.3 wrote | v0.1.2 |
+| --- | --- |
+| A session moved to `.archive/` or `.trash/` (#952) | Does not see either folder: `-c` continues the newest session left, `-r <id>` of a moved session exits 1 with `No session matching`, and the `-r` menu and `/resume` list only the live sessions. `--session <archived path>` opens the moved file in place and appends to it. |
+| `.aelix-list-cache.json` in a session folder (#951) | Lists every folder as it would without the file and never writes it. After v0.1.2 named one session, appended to another and wrote the first message into an empty one, 0.1.3's `aelix sessions list` and `/resume` showed those facts, not the cached ones. |
+| `resumeTranscript: "all"` in settings.json (#951) | Starts with it and leaves the file as written; its settings writer and its `/settings` row keep it. 0.1.3 reads it back and paints the whole session. |
+
+v0.1.2's RPC answers `set_thinking_level "banana"` with `success: true` and writes
+banana into the session (#949); 0.1.3 opens that session at the model's first level
+and refuses `"banana"` with `success: false`, writing nothing. v0.1.2 already applies
+`delegation.maxPerPrompt` and loads an unquoted `thinking: off` profile, as 0.1.3
+does. On 0.1.3, `aelix --update` against a feed naming 0.1.3 prints `aelix 0.1.3 is up
+to date (the newest release is 0.1.3).` and exits 0 (the feed read was patched
+in-process; an update to a newer release was not run). The harness and its results
+are in the maintainers' notes for 0.1.3.
+
 **0.1.1 → 0.1.2 (2026-12-14).** The check was repeated from the published v0.1.1
 (installed from its Release by its own install.sh) to the 0.1.2 candidate `7be5f9ad`,
 up, down and up again, on macOS (uv 0.11.19) and in Linux docker (Ubuntu 24.04, uv

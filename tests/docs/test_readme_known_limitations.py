@@ -409,9 +409,10 @@ _GROUPS_0_1_3 = (
     "**Thinking levels from a host or an extension (#949, ADR-0239)**\n",
 )
 #: The one line of 0.1.2's later groups that 0.1.3 rewords: in 0.1.3's section "this
-#: release's upgrade check" would name 0.1.3's, and the uv 0.13.15 row is 0.1.2's.
+#: release's upgrade check" would hide that the uv 0.13.15 row was measured by 0.1.2's
+#: check first; 0.1.3's check measured it again.
 _UPGRADE_CHECK_012 = "(Linux docker, this release's upgrade check)"
-_UPGRADE_CHECK_013 = "(Linux docker, 0.1.2's upgrade check)"
+_UPGRADE_CHECK_013 = "(Linux docker, the upgrade checks of 0.1.2 and 0.1.3)"
 
 
 def test_the_0_1_3_section_carries_the_0_1_2_lines_and_adds_its_own_limits() -> None:
@@ -420,7 +421,7 @@ def test_the_0_1_3_section_carries_the_0_1_2_lines_and_adds_its_own_limits() -> 
     now that 0.1.3 adds the sessions guide; #948's and #949's lines are gone, because
     0.1.3 closes both, and no issue line is new. The groups after the issue lines
     (dependencies, #926, the versions layout, ``aelix --update``) are 0.1.2's but for
-    the ``uv tool upgrade aelix`` line naming 0.1.2's upgrade check. Then come four
+    the ``uv tool upgrade aelix`` line naming both upgrade checks. Then come four
     groups, once each and in order, and both READMEs point at the section."""
 
     text = _read("CHANGELOG.md")
