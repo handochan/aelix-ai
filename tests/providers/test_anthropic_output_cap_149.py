@@ -323,7 +323,9 @@ def test_the_absolute_ceiling_matches_the_evidence_it_was_chosen_from() -> None:
     # 439 with the fold-back of 2026-12-13 (20 rows, two of them at 32000 and
     # none under it): p25 is ``sat[109]`` = 32768 still, the last 32000 is ``sat[96]``,
     # and the largest first-party ceiling under it is still 32000.
-    assert len(sat) == 439
+    # 446 with the fold-back of 2026-12-15 (7 rows, all above 32000): p25 is
+    # ``sat[111]`` = 32768 still, the last 32000 is ``sat[96]`` still.
+    assert len(sat) == 446
     p25 = sat[len(sat) // 4]
     assert p25 == 32768 and sat[96] == 32000 < sat[97]
     first_party_ceilings = {
