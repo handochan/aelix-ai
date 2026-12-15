@@ -110,7 +110,7 @@ install line stays the recommended path, since it is the one that checks
 To remove it, the getting-started guide's *Upgrading and uninstalling* gives the
 commands; `uv tool uninstall aelix` no longer does it (ADR-0322).
 
-> [PyPI publishes `0.1.2`](https://pypi.org/project/aelix/0.1.2/#files), a final release,
+> [PyPI publishes `0.1.3`](https://pypi.org/project/aelix/0.1.3/#files), a final release,
 > so `uv tool install 'aelix[tui]'` and `pipx install aelix` resolve it with no pre-release
 > flag ([ADR-0240](docs/decisions/0240-a-pre-release-tag-publishes-to-pypi-too.md)).
 > Before `0.1.0b2`, the four PyPI names carried metadata-only `0.0.0a0` reservations.
@@ -130,11 +130,11 @@ as Korean, the model reported it was on PowerShell and used PowerShell syntax
 instead of `&&`, and the TUI drew correctly on a Windows console. That is the
 whole of beta.2's Windows evidence: one person, one machine, one locale, plus a green leg. No
 long-running use, no second machine, no third locale, and three of beta.2's
-Windows fixes are argued from source and CI alone. For 0.1.2, the `candidate-smoke`
+Windows fixes are argued from source and CI alone. For 0.1.3, the `candidate-smoke`
 jobs in [`release.yml`](.github/workflows/release.yml) install the candidate wheels on
 Windows, macOS and Linux and require an installed one-shot print turn against a local
 stub before publication. The workflow defines that gate; it is not by itself a record
-of a passing 0.1.2 candidate.
+of a passing 0.1.3 candidate.
 
 A program that opens the Windows console directly — a git credential prompt,
 `Read-Host -AsSecureString`, `Get-Credential` — can still prompt there and burn a
@@ -364,15 +364,19 @@ cover the tested delegation cases and the separate top-level background
 for processes outside the cleanup mechanism
 ([#110](https://github.com/handochan/aelix-ai/issues/110)).
 
-### Also open in 0.1.2
+### Also open in 0.1.3
 
-These issues are open in 0.1.2 as well. Each line says when it applies and
-links the issue. The `[0.1.2]` section of the [CHANGELOG](CHANGELOG.md) opens
+These issues are open in 0.1.3 as well. Each line says when it applies and
+links the issue. The `[0.1.3]` section of the [CHANGELOG](CHANGELOG.md) opens
 with the same issues, then with what re-running the install line and
 `aelix extension restore` still leave out (#926, ADR-0321's Known limits), what the
 install line's versions layout and its constraints still leave open (#934 and #932,
-ADR-0322 and ADR-0324), and what `aelix --update` and its dialog leave open (#124,
-ADR-0323). Windows is experimental ([Platform support](#platform-support)).
+ADR-0322 and ADR-0324), what `aelix --update` and its dialog leave open (#124,
+ADR-0323), and what this release's changes leave open: streamed tables and short
+terminals (#948 and #706, ADR-0132 and ADR-0287), the bounded repaint of a long
+session and the resume pickers' cache (#951, ADR-0328), archiving and removing
+sessions (#952, ADR-0329), and thinking levels set by a host or an extension
+(#949, ADR-0239). Windows is experimental ([Platform support](#platform-support)).
 
 #### In everyday use
 
@@ -393,12 +397,6 @@ ADR-0323). Windows is experimental ([Platform support](#platform-support)).
   that cannot reason and you switch with `/model` to one that can, thinking stays
   off until you choose a level with `/thinking`
   ([#499](https://github.com/handochan/aelix-ai/issues/499)).
-- While an answer streams, a table row taller than the 12-line live window (a
-  cell of 700 unbroken characters at 80 columns, or one of about 100 words) has its
-  first lines put into the scrollback before the row is complete, and the cells
-  after it in that row do not reach the screen. They are in the session: `/resume`
-  draws them
-  ([#948](https://github.com/handochan/aelix-ai/issues/948)).
 - `/cost` and `/stats` price only built-in catalog models. For a model defined
   in `models.json`, even with `cost` set, RPC `get_session_stats` reports `0.0`
   and `/cost` shows `n/a` (measured on a custom provider's model). After a
@@ -442,8 +440,8 @@ ADR-0323). Windows is experimental ([Platform support](#platform-support)).
   because a saved tool result keeps no `details`. This comes from reading the
   code ([#168](https://github.com/handochan/aelix-ai/issues/168)).
 - The guide lists are kept by hand, not generated from the guide files. This
-  README's [Docs](#docs) line links 10 of the 16 guides; `aelix docs` and the
-  [guide index](docs/guides/README.md) list all 16
+  README's [Docs](#docs) line links 10 of the 17 guides; `aelix docs` and the
+  [guide index](docs/guides/README.md) list all 17
   ([#265](https://github.com/handochan/aelix-ai/issues/265)).
 - No CI gate fails when a slash command, an RPC command or an environment
   variable has no doc entry. On 2026-09-12 the issue counted 20 of 36 slash
@@ -471,11 +469,6 @@ ADR-0323). Windows is experimental ([Platform support](#platform-support)).
 - An RPC host cannot yet observe where an in-flight input came from, or when it
   was consumed or withdrawn
   ([#865](https://github.com/handochan/aelix-ai/issues/865)).
-- RPC `set_thinking_level` and an extension's `set_thinking_level` take any
-  string as the level and hand it to the session (read from the code, not run).
-  The TUI's `/thinking <level>` refuses a string that names no level; these two
-  do not yet. Send a level's name in lower case
-  ([#949](https://github.com/handochan/aelix-ai/issues/949)).
 
 #### Extension authors
 

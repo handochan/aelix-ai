@@ -20,6 +20,414 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-16
+
+Cut as the tag `v0.1.3` (distribution version `0.1.3`): on 2026-12-16 the owner
+asked for both fixes, and for the slow resume of a session with a long history to
+be fixed in 0.1.3 too, with a look at how other agents solved it and at adding
+backup or deletion:
+"둘 다 고치세요 그리고 0.1.3에 resume 했을때 세션기록이 많으먼 엄청 느려지는 문제가있습니다. 이 문제를 다른 에이전트들은 어떻게해결했는지, 백업 혹은 삭제 기능 등의 추가도 고려주세요. 이것까지 0.1.3으로 반영하면될것같습니다".
+"둘 다" ("both") is #948 and #949 by the lead's reading of the conversation, in which the
+owner had just asked what #948 and #949 were; the number 0.1.3 is the owner's own.
+Its product changes since `v0.1.2` are archiving, removing and restoring sessions
+from `/resume` and with `aelix sessions` (#952), under *Added*; a long session's
+repaint bounded to its newest 100 messages, with `/history`, and the resume
+pickers' cache of row facts (#951), under *Changed*; RPC's and an extension's
+`set_thinking_level` refusing a value that is not a level (#949), a streamed table
+row taller than the live window (#948) and the newest streamed rows in a short
+terminal (#706), under *Fixed*; and 18 catalog rows (under *Added*), folded back as
+RELEASING.md asks before every release. Every commit since `v0.1.2` belongs to
+those issues or to the catalog fold-back (`git log v0.1.2..` on the release tree,
+the release commit aside). Under Semantic Versioning a 0.x version is initial
+development: anything may change before 1.0.0, so this release makes no
+compatibility promise beyond what the entries below state. Windows stays
+experimental (the README's *Platform support*).
+
+Complexity trend (#293, ADR-0300 §9), from `scripts/check_complexity.py --trend`
+(radon 6.0.1 over `packages/` and `src/`) on the release tree:
+
+- the trend value, each function, method and closure counted once: 7263; CC > 20: 149;
+  CC > 50: 12.
+- the 2026-09-19 way, radon's recursive count, which counts each method twice (for
+  comparison, not the trend value): 10488; CC > 20: 187; CC > 50: 13.
+
+### Known limitations
+
+Of the 48 issues 0.1.2's Known limitations named, 40 were open when each was read
+with `gh issue view` on 2026-12-16, and two of those, #948 and #949, are closed by
+this release: their lines are gone. The other 38 are still open in 0.1.3, so the
+lines below that name them are 0.1.2's, unchanged but one: #265's now counts 17
+guides, since this release adds the sessions guide (#951, #952). The README's *Known
+limitations* describes the same issues at more length, beside its standing limits
+(#6, #52, #110), and Windows stays experimental. The eight that are closed are
+#582, which 0.1.2 closed, and #124, #464, #926, #932, #934, #936 and #939, closed
+before it; no issue line is new. The groups for the extensions the install line
+carries (#926), the install line's versions layout and constraints (#934, #932)
+and `aelix --update` (#124) are 0.1.2's, unchanged but one line, whose uv 0.13.15
+measurement now names 0.1.2's upgrade check, where it was made. Four groups are new
+in 0.1.3, each taken from the ADR it names: what streamed tables and a short
+terminal still leave (#948 and #706: ADR-0132's and ADR-0287's notes of
+2026-12-16), what the bounded repaint of a long session and the resume pickers'
+cache leave (#951: ADR-0328's Known limits), what archiving and removing sessions
+leave (#952: ADR-0329's Known limits and its open question on a retention period),
+and what the thinking-level check leaves (#949: ADR-0239's amendment of
+2026-12-16). Each ADR has the full list.
+
+**In everyday use**
+
+- #138: a session file keeps every prompt, tool argument and tool result
+  verbatim, with no redaction.
+- #569: near a full context window, an answer cut at the shrunken output limit
+  stays the turn's answer, and its tool calls still go to execution with what
+  the adapter recovered of their arguments (read from the code; whether a cut
+  argument passes validation was not measured).
+- #481: `/logout` of an OAuth login in one aelix does not reach another aelix
+  that is already running: that one sends its cached token until the token
+  expires, then fails. Restart other sessions after it.
+- #499: `defaultThinkingLevel` applies only at launch. After `/model` from a
+  model that cannot reason to one that can, thinking stays off until
+  `/thinking`.
+- #739: for a `models.json` model with `cost` set, RPC `get_session_stats`
+  reports `0.0` and `/cost` `n/a` (measured on a custom provider's model);
+  after a delegation both show only the delegated agent's share. A
+  `modelOverrides` cost is ignored over RPC (the TUI was not measured).
+- #557: an `SSL_CERT_FILE` that names a missing file makes `aelix -p` print an
+  unrelated traceback and an `[Errno 2]` that names no file, measured with the
+  OpenAI SDK client (the Anthropic and Google adapters were not).
+- #560: google-vertex rows for Claude and partner models are sent Gemini's
+  request format and cannot work (read from the code, not run).
+- #793: under the opt-in `--permission-mode auto`, with dash as the shell, a
+  few forms run without a dialog: `(( 1>FILE ))` creates `FILE` (a redirection,
+  not a command), and `(( crontab -r ))` is allowed although dash would run
+  `crontab -r` (classified only; dash's reading was checked with `echo` in the
+  command's place). With dash, ksh93 or mksh, `echo $[2>FILE]` creates `FILE]`.
+  A write to a protected path such as `~/.bashrc` is still refused.
+- #157: with `--agent <profile> --model <id>`, the notice says
+  `CLI flags override model` and does not name the model the profile asked for.
+- #377: the `/model` picker's detail line names the provider's environment
+  variable as the key's source, wherever the key comes from.
+- #378: in the TUI, a prompt on a model not found at startup is refused with the
+  general `could not be resolved to a known API protocol` text, not the
+  not-found reason.
+- #168: a saved session drawn again (`/resume`, `--continue`) shows an `edit`
+  result without its diff and a `bash` result without its `exit N` row; a saved
+  tool result keeps no `details` (read from the code).
+- #265: the guide lists are kept by hand, not generated from the guide files.
+  The README's *Docs* line links 10 of the 17 guides; `aelix docs` and
+  `docs/guides/README.md` list all 17.
+- #267: no CI gate fails when a slash command, an RPC command or an environment
+  variable has no doc entry. On 2026-09-12 the issue counted 20 of 36 slash
+  commands, 29 of 29 RPC commands and 34 of 65 environment variables, among
+  other surfaces, with no doc entry; these were not re-counted for 0.1.0.
+
+**Scripts and RPC hosts**
+
+- #543: `aelix -p` exits 0 on an answer cut at the output-token limit, with
+  nothing on stderr.
+- #875: `message_update`, `get_session_stats` and `agents/run` can carry a `NaN`
+  or `Infinity` cost, which a strict JSON reader rejects.
+- #855: after a host's `children/stop` on a background agent, the `aelix_child`
+  end frame says the session stopped it and the model's job result says the
+  user did with `/jobs`.
+- #876: for an extension that failed to load and whose file name holds a lone
+  surrogate, `selections/set` answers its read-only tool row's key as an unknown
+  row, and the row shares its `group` with the U+FFFD spelling.
+- #865: a host cannot yet observe where an in-flight input came from, or when it
+  was consumed or withdrawn.
+
+**Extension authors**
+
+- #545: `ctx.abort()` stops retries, not a model request that is still
+  streaming.
+- #674: a turn an extension starts with `trigger_turn=True` while the TUI is
+  idle ends only with the double Ctrl+C that quits aelix.
+- #692: a tool that catches cancellation and keeps running holds the turn, and
+  after a parallel batch it holds `/exit` and the first SIGTERM. Built-in tools
+  are not affected.
+- #713: an extension dialog opened while another dialog is open replaces it, and
+  the first never returns.
+- #714: an extension shortcut handler that raises writes its traceback over the
+  TUI's input line and footer. An invalid descriptor module's warning prints
+  before the first screen. The other 36 such warnings, for themes, widgets and
+  descriptors among them, take the same path in the code; they were not each
+  run.
+- #715: `ctx.ui.custom()` components receive no keys, and Esc does not close
+  them.
+- #851: an `input` or `before_agent_start` handler that never returns holds
+  `/new`, `/resume` and quit until it returns. Over RPC such a dialog ends after
+  300 s.
+- #839: a `tool_result` hook that raises, or that rewrites a cancelled
+  delegation's result to exactly the cut marker, lets the report copy sent with
+  the next prompt carry the unmasked text.
+- #878: `aelix extension update <name>` can reinstall the older version a bundle
+  pinned, and exit 0, when the newer wheel dropped its `aelix.extensions` entry
+  point.
+- #373: a new session whose `session_start` handler starts a turn opens in the
+  TUI with `↻ Resumed session (N messages)`.
+- #372: on a launch whose route is not decided yet, a turn a `session_start`
+  handler requests without waiting is refused after the handlers end, with a
+  reason that says they are still running.
+- #259: code that calls the Google or Vertex adapter itself with
+  `reasoning="off"` as a string does not turn thinking off; `--thinking off` and
+  `/thinking off` are not affected.
+
+**Windows (experimental)**
+
+- #46: `auth.json` has no cross-process lock. Two aelix processes saving or
+  refreshing a login at once can lose one update, or every saved login.
+- #584: "Trust parent folder" from inside a junction or symlink saves the link's
+  parent, not the real project's.
+- #881: the holder of a session open in another window is reported as unknown.
+- #107: piping into `aelix` from a source that never writes hangs with no
+  message; `AELIX_STDIN_TIMEOUT` applies only on macOS and Linux.
+
+**Dependencies**
+
+- cryptography stays at 48.0.1, the owner's call of 2026-11-24: 49 and later
+  publish no macOS universal2 or x86_64 wheels and no win32 wheels. Three
+  advisories stay open against 48.0.1; aelix imports cryptography only for
+  Ed25519 extension signing.
+- Pillow 13 resizes a big-endian 16-bit TIFF (`I;16B`) to different pixels than
+  11.3.0 did. `read` and `@file` treat a TIFF as text, so neither reaches it.
+
+**Updating with extensions installed (#926, ADR-0321)**
+
+- Re-running the install line carries an extension installed from a package
+  index as `name==version` from the installer's own index configuration (PyPI
+  unless uv is configured otherwise), not from an index registered with
+  `aelix extension source add`. When that index answers other bytes, or nothing,
+  the extension is not carried and is named with its command.
+- `uv tool upgrade aelix` over an install-line install exits 1 and changes nothing,
+  on the versions layout since #934 too: uv's receipt names as `--find-links` the
+  line's download directory, which the line deleted (`Failed to read --find-links
+  directory`, with `--reinstall` too), and `uv tool upgrade --all` passes over aelix
+  (uv 0.11.19 and 0.13.12 on macOS with no session open, measured for #464, now
+  closed: ADR-0322's note of 2026-12-02). uv 0.13.15 exits 2 there, with the same
+  message and nothing changed (Linux docker, 0.1.2's upgrade check). The
+  extensions stay because nothing changes. Re-run the install line instead, or `aelix --update`, which runs it for
+  such an install (ADR-0323). Do not make that directory again: with it there, uv
+  0.11.19's `uv tool upgrade aelix` changed the current version's environment in
+  place and removed an extension from it, and `--reinstall` reinstalled into it in
+  place with uv 0.11.19 and 0.13.12 (macOS). CI's upgrade checks make that
+  directory again, so they check that state, not this one.
+- An editable extension the receipt asked for with extras is carried without
+  them, and its line says so.
+- A distribution restored at start can be imported in that start, but a `.pth`
+  file it ships is read only at the next start.
+- `aelix extension restore` and an interactive start restore only the last
+  install record of an extension, when it is at its pin and no later record
+  could be a newer install of it. A record with no name is never restored:
+  `aelix extension source add` writes one, and so did 0.1.0 and earlier for an
+  install over an installed extension. Every named record before a record with
+  no name that is of no recorded extension is kept out of the start and of
+  `restore --all`, each listed with `aelix extension restore <name>`, which
+  restores it.
+- For a record that is not restored, aelix prints the command for the record it
+  reads as the latest. #926's verify round 4 ran three flows, each after a `uv
+  tool upgrade aelix` wipe, where that reading is wrong; in none was anything
+  installed by itself: `install A` then `install B --no-verify`; `install A`
+  then `source add` of commit B of the same repository; and 0.1.0's records of
+  `install A`, `install B --repin`, `install A --repin`. Reinstall the commit you
+  want with `aelix extension install git+URL@<commit> --repin` (not run from
+  these states).
+- Read from the code, not run: records 0.1.0 and earlier wrote for `install A`,
+  `install B` of another source of the same distribution (A removed by hand in
+  between) and `install A` again print B's command, though A is the latest; and
+  an install over an installed extension from a source archive (`.tar.gz`) or a
+  bundle still writes a record with no name.
+- An extension that is in the new environment though it was not carried gets no
+  line of its own from the installer when the carry could not compare it (no
+  `RECORD`, or a source it cannot reproduce) or its new `METADATA` cannot be read:
+  with nothing else carried, the verify's header names it; beside a carried one,
+  only `aelix extension verify` judges it (#936, ADR-0321's note of 2026-12-02).
+- install.ps1 was not run on Windows for #926 outside CI: its Step 5 ran under
+  pwsh 7 on macOS with stub programs, and once in full with real uv; Windows
+  PowerShell 5.1 was not run. CI's `install.ps1 e2e` jobs run the whole script
+  on Windows.
+
+**The install line's versions layout and constraints (#934, ADR-0322; #932, ADR-0324)**
+
+- A later install deletes an old version once it sees nothing run from it and no
+  link leads into it, so a session it does not see can lose its version. On POSIX
+  that is a session started through uv's tool path (`$(uv tool dir)/aelix/bin/aelix`)
+  rather than the `aelix` launcher, which the installer's count of open sessions
+  leaves out too, and a process whose argv no longer names its interpreter, unless it
+  is a macOS framework-build Python. Read from the code, not run: a session that
+  names its version through a symlinked alias of the versions directory (neither its
+  physical path nor the one the install uses), a process started between the scan
+  and the deletion, and another user's session of a shared install, on Linux with
+  `/proc` mounted `hidepid=2` and on macOS.
+- On Windows a session is matched to its version through the junctions and symbolic
+  links on the version's path. That ran with symlinks under pwsh 7 on macOS;
+  Windows PowerShell 5.1's match, which the switch waiter uses, and a junction in
+  `%LOCALAPPDATA%` or in uv's tool directory's path were not run on Windows. A
+  `%LOCALAPPDATA%` spelled with a `subst` or mapped drive letter or an 8.3 short
+  name would still hide a session from the deletion (read from the code, not run).
+- The Windows switch depends on uv's trampoline canonicalizing its python path,
+  which keeps a session on its own version's directory; uv's source carries a TODO
+  that may revert that for scripts, and CI's session check fails the day it does.
+- On Windows, coming from an install made before #934, the switch waits for that
+  install's sessions to close. A restart before they close, which ends the waiter,
+  leaves the switch to the next run of the line (code; no restart was measured).
+- On Windows, a uv tool directory that cannot hold a junction (a network share, a
+  roaming redirection) was not measured: the install would stop before anything
+  changes, or put the moved directory back, and say so.
+- `uv tool uninstall aelix` does not remove an install-line aelix, and uv 0.11.19's
+  empties the running version; the getting-started guide's *Upgrading and
+  uninstalling* gives the commands that do. A hand-typed `uv tool install --force
+  aelix` puts back the layout before #934, and on Windows with a session open fails
+  half way with the launcher in use; aelix still starts, and the next run of the
+  install line moves it back.
+- An old version a session still runs from stays on disk until an install after
+  that session ends. Sessions of two versions share `~/.aelix` (settings,
+  sessions), as sessions of one version already did.
+- `aelix extension install` from a session of an older version installs into that
+  version, which is deleted after it ends; the next install carries what the
+  current version holds.
+- A directory, or a link to one, in the launcher's place stops the line before the
+  switch (#939). install.ps1 does not look again for one made there while uv makes
+  the launcher, and its check was not run on Windows: the rows run it under pwsh on
+  macOS (ADR-0322's note of 2026-12-02). On Windows `[IO.Directory]::Exists` may
+  also be true for a dangling directory symlink (inferred from .NET's source); the
+  line then stops and asks for it to be moved.
+- A launcher or uv's tool path left dangling into a version directory that no longer
+  exists, then an install pinned to that version: the build goes into the directory
+  the dangling links name, and one that fails its check is removed and leaves them
+  dangling as before, while the last line says the aelix installed before is
+  unchanged.
+- A stale install lock whose pid another live process reuses stops the install, and
+  the message names the lock to remove. Two installs that take over one stale lock at
+  once leave a window between a lock check and the step after it.
+- `curl … | sh` cannot report a download that failed before any byte: `sh` reads an
+  empty script and exits 0, and so does `sh -c "$(curl …)"`. In a script, download
+  the line first and then run it, or use `set -o pipefail` where the shell has it
+  (the getting-started guide).
+- With a uv before 0.13.0 and a download directory with a space, uv runs from the
+  download directory. A relative `UV_CONSTRAINT` entry under a caller's directory
+  with a space then stops the line with `File not found`, exit 1 and nothing
+  installed (Linux docker, uv 0.11.19); a caller's directory or a `TMPDIR` without a
+  space, or uv 0.13.0 or later, avoids it. Other relative `UV_*` paths the line does
+  not make full (`UV_CACHE_DIR`, `UV_CONFIG_FILE` and the like) are read against the
+  download directory, which the line removes (not measured: give them as full
+  paths).
+- A uv before 0.5.6 cannot install a pre-release of aelix, as before #932; the line
+  says so and names `uv self update`.
+- Not measured for #932: install.ps1 with a uv before 0.12, or before 0.5.6 (the
+  `install.ps1 e2e` jobs bootstrap the newest uv; the rows run under pwsh on macOS
+  with a stub uv), Windows PowerShell 5.1's `Push-Location` before a native call, a
+  temp directory under a Windows profile with a space (a Linux docker row stands for
+  it), and uv releases between 0.5.6 and 0.11.19, or between 0.11.19 and 0.13.12
+  other than 0.12.23 and 0.13.0, which were run for the space split alone.
+
+**`aelix --update` and the launch dialog (#124, ADR-0323)**
+
+- Windows was not run: the `install.ps1` command (pwsh 7 on macOS parsed it;
+  nothing ran), the wait for the restarted aelix and Ctrl+C during it, a background
+  update kept alive after aelix ends (`CREATE_NEW_PROCESS_GROUP`), the removal of
+  its download under Windows PowerShell 5.1, and the lookup of a pending version
+  are code and stand-in tests only.
+- `uv tool upgrade`, `pipx upgrade` and `pip install -U` were not run live; their
+  restart path ran with a stand-in upgrade command. Those updates are unpinned: the
+  package manager picks the version, which aelix checks after the write.
+  `UV_TOOL_DIR` in the environment decides which tool directory `uv tool upgrade`
+  writes, and another live session running from the same in-place tool environment
+  is not protected: only this session is closed.
+- A background update that hangs runs until it ends: there is no time limit, as the
+  install line itself has none, and none for a foreground installer.
+- A quit while the background update is still downloading leaves the downloaded
+  installer in `$TMPDIR/aelix-update-*`; nothing runs it.
+- Only the newest answer is kept, one skip record and one defer record: a feed that
+  rolls back to a version skipped before an answer to another one asks about it
+  again.
+- In a terminal under 10 rows the dialog shows "Window too small", or its options
+  with no body, and then takes no answer but Esc or Ctrl+C ("Not now").
+- An extension that calls `self_update` or `update_check.check_for_update` itself
+  bypasses the `checkForUpdates` setting and the offline gate, which aelix applies
+  where it calls them.
+- Only the TUI checks and asks: `-p`, `--mode json`, `--mode rpc`, ACP and a
+  delegated agent never fetch the feed or ask.
+- A SIGHUP from a real terminal closing during a turn with a restart pending was not
+  provoked; its handler is the SIGTERM one.
+
+**Streamed tables and short terminals (#948, ADR-0132; #706, ADR-0287)**
+
+- Rows already committed keep their layout. Where a table is taller than the rows
+  the terminal has for it, a later, wider row moves the columns of the rows under
+  it only (in a pty at 80x16, an 11-row table's header went out alone and kept an
+  earlier layout, as in 0.1.2), and a header committed while the first row was
+  still growing keeps the columns it had then.
+- A single row taller than the rows the terminal has for the streaming answer
+  keeps its first lines out of view until the rows under it fill those rows; they
+  are in the scrollback once committed.
+- A table inside a list item or a block quote still has the 12-line window, so
+  there a row taller than the window still has its first lines committed before
+  it is complete, and the cells after it in that row do not reach the screen.
+- Resizing the terminal mid-answer keeps the width the answer started with, as in
+  0.1.2.
+- At 15 columns or fewer a streamed table can still lose letters that one render
+  shows (at every width from 2 to 160, 225 of 17,311 streams of seven tables;
+  0.1.2: 428, at up to 26 columns).
+- In a terminal too short for the widgets above the input (an extension's, the
+  panel of agents still running) and one answer row, a widget loses its bottom
+  rows and the newest answer row stays.
+
+**A long session on resume, and the resume pickers' cache (#951, ADR-0328)**
+
+- The bound counts messages, not rows: one message longer than the screen is
+  painted whole.
+- `/history all` renders every message since the last compaction, as every repaint
+  did in 0.1.2, and so does a repaint under `resumeTranscript: "all"`.
+- For a session file over 1 MiB, the row's name is read from its name records alone
+  and differs from a whole read's in three cases: a name record after a corrupt
+  line still names the row, a record whose type is spelled with JSON escapes (aelix
+  never writes one) does not, and a file with bytes that are not UTF-8 is named by
+  its last valid record, though reopening it fails.
+- Two aelix listing one folder at once each write the cache; the later write wins,
+  and what the other read is read again next time.
+- A session file edited in place to the same size within the same `mtime_ns` shows
+  the row facts cached before the edit until it changes again.
+- A byte that is not UTF-8 in the first read buffer of a session file makes
+  `/resume` and `aelix -r` fail for that folder, as in 0.1.2.
+
+**Archiving, removing and restoring sessions (#952, ADR-0329)**
+
+- Nothing is deleted automatically: the trash has no size or age limit and grows
+  until `aelix sessions empty-trash`. Whether aelix should delete old sessions after
+  a retention period, and with which default, is a question ADR-0329 leaves to the
+  maintainer; `prune` is the manual form of it.
+- `aelix sessions` acts on the sessions of the directory it runs in; another
+  directory's session is reached by its path (`restore <path>`), or by running it
+  there.
+- A session open in `aelix-server` is not seen as open, and can be moved while it
+  is written (read from the code, not run). The same holds on a filesystem without
+  file locks.
+- A delegated agent's session opened between the check and the move of its folder
+  can be moved under its writer.
+- A refused move leaves a `<name>.jsonl.lock` file, and the folder it made, in the
+  archive or the trash for a session that never arrived there (measured on POSIX).
+  A later move reads only the `.jsonl` and the folder, so the lock file changes no
+  outcome.
+- On Windows a session another program holds open cannot be moved; the refusal is
+  tested with a simulated error only.
+- `aelix sessions list --archived` writes the list cache into the archive folder it
+  lists, as the pickers do in theirs.
+- `/a/b-c` and `/a-b/c` share one encoded session folder (an encoding older than
+  this release), so `aelix sessions list`, `prune` and `empty-trash` act on both
+  projects' sessions.
+- A working-directory folder that is a symbolic link into `.archive/` or `.trash/`,
+  and a `.jsonl` placed directly in `.archive/`, are seen by the recent-session
+  scans, and `aelix -r <id>` takes the first prefix match over an exact id, as
+  before this release.
+
+**Thinking levels from a host or an extension (#949, ADR-0239)**
+
+- The harness constructor's `thinking_level` (`AgentHarnessOptions`, an embedder's
+  value) is not checked; only `set_thinking_level` refuses a value that is not a
+  level.
+- `RpcClient.set_thinking_level` drops the answer, as pi's `RpcClient` does, so a
+  Python program that drives aelix through it is not told of a refusal (read from
+  the code, not run).
+
 ### Added
 
 - **18 models the catalog was missing**, folded back from models.dev and
@@ -61,7 +469,7 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
     (`off`, `low`, `high`, `max`), as opencode's shipped V4.1 Flash rows do
     (ADR-0266's rule for a map-less DeepSeek V4 row). models.dev lists `low`,
     `high` and `max` for it, with a toggle.
-- Old sessions can be archived, removed and restored. In `/resume`, Ctrl+X archives
+- **Old sessions can be archived, removed and restored.** In `/resume`, Ctrl+X archives
   the highlighted session and Ctrl+D moves it to a trash, each after a question on
   the help line (Enter yes, Esc no); the row leaves the list in place, and a session
   another aelix has open is refused. `aelix sessions` lists this directory's
@@ -80,11 +488,11 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
 
 ### Changed
 
-- A long session opens fast: every repaint of a loaded session (`/resume`, the
+- **A long session opens fast: every repaint of a loaded session (`/resume`, the
   startup paint of `-c`, `-r`, `--session` and `--fork`, `/import`, `/fork`,
   `/clone`) paints the newest 100 messages since the last compaction, under a line
   saying how many are left out, in one console write per 100 messages (one terminal
-  write on POSIX). Messages that show nothing are not counted. `/history` shows 100
+  write on POSIX).** Messages that show nothing are not counted. `/history` shows 100
   more and `/history all` all of them, counted from the conversation as it is after
   `/clear`, `/new`, a compaction or an extension's session switch;
   `resumeTranscript: "all"` (the
@@ -92,10 +500,10 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
   the whole conversation. A synthetic 3,200-entry session took 5.1 s to open at
   startup and 4.5 s through `/resume` on `45a7753e`, and takes 0.8 s and 0.25 s
   (lane's macOS machine, pty at 120x40, three runs each; ADR-0328) (#951).
-- `/resume` and the `aelix -r` menu keep each session's row facts in
+- **`/resume` and the `aelix -r` menu keep each session's row facts in
   `.aelix-list-cache.json` in the session folder and read them again only from files
   that changed since (each file's first line is still read every time); a cache that
-  cannot be read or written is skipped. A file over 1 MiB is named from its `/name`
+  cannot be read or written is skipped.** A file over 1 MiB is named from its `/name`
   records without decoding the whole file. A folder of 300 sessions of 1.2 MB listed in 1.71 s every time on
   `45a7753e`; now 0.17 s the first time and 0.034 s after (ADR-0328) (#951).
 
@@ -9060,7 +9468,8 @@ earlier published version.
   leads with `--model <id>`, which works on the invocation that just failed, and
   offers `/model` only as the interactive alternative.
 
-[Unreleased]: https://github.com/handochan/aelix-ai/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/handochan/aelix-ai/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/handochan/aelix-ai/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/handochan/aelix-ai/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/handochan/aelix-ai/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/handochan/aelix-ai/compare/v0.1.0-beta.2...v0.1.0

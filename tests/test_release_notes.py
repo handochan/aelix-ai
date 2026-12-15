@@ -171,6 +171,27 @@ def test_the_0_1_2_section_fits_and_opens_with_its_known_limitations() -> None:
         assert fitted.body == body
         assert _known_limitations(section) in fitted.body
 
+
+def test_the_0_1_3_section_fits_and_opens_with_its_known_limitations() -> None:
+    """0.1.3 carries #949, #948 with #706, #951 and #952, and 18 catalog rows. Measured
+    with this module's functions on the release tree: the section is 36,979 characters
+    (37,168 bytes), under a third of ``notes.LIMIT``, and the body is 42,712 bytes with
+    60 generated PR lines and 74,254 with 400. So the body is the section and the
+    generated part byte for byte with 60 lines and with 400, Known limitations first, as
+    RELEASING.md step 2 asks."""
+
+    section = notes.changelog_section(_changelog(), "0.1.3")
+    assert section is not None
+    assert section.startswith("Cut as the tag `v0.1.3`")
+    headings = re.findall(r"^### .*$", section, re.MULTILINE)
+    assert headings[0] == notes.KNOWN_LIMITATIONS, headings[:3]
+    for prs in (60, 400):
+        body = notes.compose(section, _generated("v0.1.2", "v0.1.3", prs))
+        fitted = notes.fit(body, repo=REPO, tag="v0.1.3", previous_tag="v0.1.2")
+        assert not fitted.cut, prs
+        assert fitted.body == body
+        assert _known_limitations(section) in fitted.body
+
 # === the extraction release.yml's awk did ===================================
 
 

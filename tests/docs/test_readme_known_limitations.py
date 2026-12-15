@@ -199,7 +199,7 @@ def test_the_limitation_count_matches_the_bullets(name: str) -> None:
     assert len(bullets) == 6, [b[:40] for b in bullets]
 
 
-# === the issues still open in 0.1.0 (#385), 0.1.1 and 0.1.2 ================
+# === the issues still open in 0.1.0 (#385), 0.1.1, 0.1.2 and 0.1.3 =========
 
 #: The open issues the READMEs listed under their "Also open in 0.1.0" subsection:
 #: 26 from the 0.1.0 blocker check of 2026-11-25, and the 9 open issues that #385
@@ -229,9 +229,20 @@ _OPEN_IN_0_1_1 = _OPEN_IN_0_1_0
 _CLOSED_BY_0_1_2 = frozenset({582})
 _NEW_IN_0_1_2 = frozenset({948, 949})
 _OPEN_IN_0_1_2 = (_OPEN_IN_0_1_1 - _CLOSED_BY_0_1_2) | _NEW_IN_0_1_2
+#: 0.1.3 (#949, #948 with #706, #951, #952 and 18 catalog rows). Of the 48 issues 0.1.2's
+#: block named, 40 were read open with ``gh issue view`` on 2026-12-16; the eight closed
+#: ones (#124, #464, #582, #926, #932, #934, #936, #939) are not in ``_OPEN_IN_0_1_2``.
+#: #948 and #949 are two of the 40, open on GitHub until 0.1.3's merge closes them: they
+#: leave the set. No issue joins it. So the READMEs' subsection, now "Also open in
+#: 0.1.3", lists this set, and 0.1.3's block carries 0.1.2's lines for every issue in
+#: both but #265's, whose guide count goes from 16 to 17 with the sessions guide that
+#: 0.1.3 adds (#951, #952).
+_CLOSED_BY_0_1_3 = frozenset({948, 949})
+_NEW_IN_0_1_3: frozenset[int] = frozenset()
+_OPEN_IN_0_1_3 = (_OPEN_IN_0_1_2 - _CLOSED_BY_0_1_3) | _NEW_IN_0_1_3
 _ALSO_OPEN = {
-    "README.md": ("## Known limitations\n", "### Also open in 0.1.2\n", "#### Windows (experimental)"),
-    "README.ko.md": ("## 알려진 한계\n", "### 0.1.2에서 열려 있는 것들\n", "#### Windows (실험적)"),
+    "README.md": ("## Known limitations\n", "### Also open in 0.1.3\n", "#### Windows (experimental)"),
+    "README.ko.md": ("## 알려진 한계\n", "### 0.1.3에서 열려 있는 것들\n", "#### Windows (실험적)"),
 }
 
 
@@ -240,7 +251,7 @@ def _issue_links(text: str) -> set[int]:
 
 
 @pytest.mark.parametrize("name", READMES)
-def test_the_readme_lists_every_issue_still_open_in_0_1_2(name: str) -> None:
+def test_the_readme_lists_every_issue_still_open_in_0_1_3(name: str) -> None:
     """#385: a known limit a reader cannot see is one they meet unwarned. Each
     line names its issue; the Windows lines sit under a heading that says
     Windows is experimental."""
@@ -248,7 +259,7 @@ def test_the_readme_lists_every_issue_still_open_in_0_1_2(name: str) -> None:
     heading, subsection, windows = _ALSO_OPEN[name]
     section = _read(name).split(heading, 1)[1].split("\n## ", 1)[0]
     also = section.split(subsection, 1)[1]
-    assert _issue_links(also) == _OPEN_IN_0_1_2
+    assert _issue_links(also) == _OPEN_IN_0_1_3
     assert windows in also
     assert 138 in _issue_links(section.split(subsection, 1)[0])
 
@@ -289,7 +300,7 @@ def test_the_0_1_1_section_carries_the_0_1_0_lines_and_adds_926_s_limits() -> No
     lists the README's issues, #138 included, with 0.1.0's lines byte for byte (none
     of those issues closed before 0.1.1), and then a group for what re-running the
     install line and ``aelix extension restore`` still leave out. This is the
-    released 0.1.1 section; the READMEs now point at 0.1.2's, which has its own row
+    released 0.1.1 section; the READMEs now point at 0.1.3's, which has its own row
     below."""
 
     text = _read("CHANGELOG.md")
@@ -342,8 +353,8 @@ def test_the_0_1_2_section_carries_the_0_1_1_lines_and_adds_its_own_limits() -> 
     and now says what the upgrade does over the versions layout #934 brought in
     (ADR-0322's note of that day); #936's line is added. Then come a group for the
     install line's versions layout and constraints (ADR-0322, ADR-0324) and one for
-    ``aelix --update`` and its dialog (ADR-0323), and both READMEs point at the
-    section."""
+    ``aelix --update`` and its dialog (ADR-0323). This is the released 0.1.2 section;
+    the READMEs now point at 0.1.3's, which has its own row below."""
 
     text = _read("CHANGELOG.md")
     old = _known_limitations_block(text, "0.1.1")
@@ -385,8 +396,86 @@ def test_the_0_1_2_section_carries_the_0_1_1_lines_and_adds_its_own_limits() -> 
     assert new.count(_GROUP_INSTALL_LINE) == 1 and new.count(_GROUP_UPDATE) == 1
     assert new.index(_GROUP_926) < new.index(_GROUP_INSTALL_LINE) < new.index(_GROUP_UPDATE)
     assert _group_bullets(new, _GROUP_INSTALL_LINE) and _group_bullets(new, _GROUP_UPDATE)
-    for name in READMES:
-        assert "`[0.1.2]`" in _read(name), f"{name} does not point at the 0.1.2 section"
+
+
+#: The groups 0.1.3's block adds after 0.1.2's, in this order, each taken from the ADR
+#: it names: ADR-0132's and ADR-0287's notes of 2026-12-16 with the #948 entry's "Not
+#: covered", ADR-0328's and ADR-0329's Known limits, and ADR-0239's amendment of
+#: 2026-12-16 ("Not changed").
+_GROUPS_0_1_3 = (
+    "**Streamed tables and short terminals (#948, ADR-0132; #706, ADR-0287)**\n",
+    "**A long session on resume, and the resume pickers' cache (#951, ADR-0328)**\n",
+    "**Archiving, removing and restoring sessions (#952, ADR-0329)**\n",
+    "**Thinking levels from a host or an extension (#949, ADR-0239)**\n",
+)
+#: The one line of 0.1.2's later groups that 0.1.3 rewords: in 0.1.3's section "this
+#: release's upgrade check" would name 0.1.3's, and the uv 0.13.15 row is 0.1.2's.
+_UPGRADE_CHECK_012 = "(Linux docker, this release's upgrade check)"
+_UPGRADE_CHECK_013 = "(Linux docker, 0.1.2's upgrade check)"
+
+
+def test_the_0_1_3_section_carries_the_0_1_2_lines_and_adds_its_own_limits() -> None:
+    """0.1.3's block opens its section. Its issue lines are 0.1.2's byte for byte for
+    every issue open in both, in 0.1.2's order, but #265's, whose count of guides is 17
+    now that 0.1.3 adds the sessions guide; #948's and #949's lines are gone, because
+    0.1.3 closes both, and no issue line is new. The groups after the issue lines
+    (dependencies, #926, the versions layout, ``aelix --update``) are 0.1.2's but for
+    the ``uv tool upgrade aelix`` line naming 0.1.2's upgrade check. Then come four
+    groups, once each and in order, and both READMEs point at the section."""
+
+    text = _read("CHANGELOG.md")
+    old = _known_limitations_block(text, "0.1.2")
+    new = _known_limitations_block(text, "0.1.3")
+    listed = [int(n) for n in re.findall(r"^- #(\d+):", new, re.MULTILINE)]
+    assert len(listed) == len(set(listed))
+    assert set(listed) == _OPEN_IN_0_1_3 | {138}
+    was = _issue_bullets(old[old.index("**In everyday use**") : old.index(_GROUP_926)])
+    now = _issue_bullets(new[new.index("**In everyday use**") : new.index(_GROUP_926)])
+    assert set(was) == _OPEN_IN_0_1_2 | {138} and set(now) == _OPEN_IN_0_1_3 | {138}
+    assert set(was) - set(now) == _CLOSED_BY_0_1_3 and set(now) - set(was) == _NEW_IN_0_1_3
+    assert list(now) == [issue for issue in was if issue in now], "0.1.2's order is kept"
+    for issue in now:
+        if issue != 265:
+            assert now[issue] == was[issue], f"#{issue}'s line must be 0.1.2's, byte for byte"
+    assert was[265].count("16") == 2 and "10 of the 16 guides" in was[265]
+    assert now[265] == was[265].replace("16", "17"), "#265 counts the sessions guide"
+    headings = ("**In everyday use**", "**Scripts and RPC hosts**", "**Extension authors**")
+    for heading in (*headings, "**Windows (experimental)**", "**Dependencies**"):
+        assert new.count(heading + "\n") == 1, heading
+
+    later_old = old[old.index("**Dependencies**") :].rstrip("\n")
+    later_new = new[new.index("**Dependencies**") : new.index(_GROUPS_0_1_3[0])].rstrip("\n")
+    assert later_old.count(_UPGRADE_CHECK_012) == 1
+    assert later_new == later_old.replace(_UPGRADE_CHECK_012, _UPGRADE_CHECK_013), (
+        "0.1.2's later groups are carried, in order, with only the upgrade check renamed"
+    )
+    assert "this release" not in later_new
+
+    for group in _GROUPS_0_1_3:
+        assert new.count(group) == 1, group
+        bullets = _group_bullets(new, group)
+        assert bullets and not any(re.match(r"- #\d+:", b) for b in bullets), group
+    starts = [new.index(group) for group in _GROUPS_0_1_3]
+    assert new.index(_GROUP_UPDATE) < starts[0] and starts == sorted(starts)
+    tables, resume, archive, levels = (
+        " ".join(" ".join(_group_bullets(new, group)).split()) for group in _GROUPS_0_1_3
+    )
+    assert "a block quote still has the 12-line window" in tables
+    assert "a widget loses its bottom rows and the newest answer row stays" in tables
+    assert "painted whole" in resume and "`resumeTranscript: \"all\"`" in resume
+    assert "Nothing is deleted automatically" in archive and "retention period" in archive
+    assert "`aelix-server` is not seen as open" in archive
+    assert "`<name>.jsonl.lock`" in archive
+    assert "`AgentHarnessOptions`" in levels and "`RpcClient.set_thinking_level`" in levels
+
+    for name, guides in (("README.md", "10 of the 17 guides"), ("README.ko.md", "가이드 17개 중 10개")):
+        readme = _read(name)
+        assert "`[0.1.3]`" in readme, f"{name} does not point at the 0.1.3 section"
+        subsection = _ALSO_OPEN[name][1]
+        intro = readme.split(subsection, 1)[1].split("\n####", 1)[0]
+        for adr in ("ADR-0132", "ADR-0287", "ADR-0328", "ADR-0329", "ADR-0239"):
+            assert adr in intro, f"{name} does not name {adr}'s group"
+        assert guides in readme, f"{name}'s #265 line does not count the sessions guide"
 
 
 #: Sentences the 0.1.0 lists carried before its verify, each wider than its issue's
