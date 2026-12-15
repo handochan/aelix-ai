@@ -382,7 +382,7 @@ and what the thinking-level check leaves (#949: ADR-0239's amendment of
   line still names the row, a record whose type is spelled with JSON escapes (aelix
   never writes one) does not, and a file with bytes that are not UTF-8 is named by
   its last valid record, though reopening it fails.
-- Two aelix listing one folder at once each write the cache; the later write wins,
+- Two aelix listing one folder at once can each write the cache; the later write wins,
   and what the other read is read again next time.
 - A session file edited in place to the same size within the same `mtime_ns` shows
   the row facts cached before the edit until it changes again.
@@ -422,8 +422,9 @@ and what the thinking-level check leaves (#949: ADR-0239's amendment of
 **Thinking levels from a host or an extension (#949, ADR-0239)**
 
 - The harness constructor's `thinking_level` (`AgentHarnessOptions`, an embedder's
-  value) is not checked; only `set_thinking_level` refuses a value that is not a
-  level.
+  value) is not checked. `set_thinking_level` refuses a value that is not a level,
+  and `--thinking`, a profile's `thinking:` and a delegated agent's level are
+  checked where they are read, as before.
 - `RpcClient.set_thinking_level` drops the answer, as pi's `RpcClient` does, so a
   Python program that drives aelix through it is not told of a refusal (read from
   the code, not run).
