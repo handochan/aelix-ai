@@ -360,8 +360,10 @@ def test_every_deepseek_v4_completions_row_follows_pis_rule() -> None:
                 assert "xhigh" not in tm, (provider, model_id, tm)
             if provider in ("opencode", "opencode-go") and "deepseek-v4.1-flash" in model_id:
                 # The Flash map: models.dev lists ``low`` for these, and pi.dev's
-                # rows have it; pi's substring rule misses the ``.1``.
-                assert tm.get("low") == "low", (provider, model_id, tm)
+                # rows have it; pi's substring rule misses the ``.1``. The whole map
+                # (0.1.3 catalog review F1: ``low`` alone let ``medium`` be sent as
+                # itself, which models.dev does not list for these rows).
+                assert tm == _DEEPSEEK_V4_FLASH, (provider, model_id, tm)
     # 15 map-less on 7faf4b9a + the 8 DeepSeek V4 rows of the 24, + the 4
     # map-less V4.1 Flash rows the #172 fold-back of 2026-10-27 added, + the
     # map-less opencode ``deepseek-v4.1-flash-ultra-fast`` of the 2026-12-13
