@@ -104,7 +104,9 @@ def test_the_catalog_flag_decides_in_both_directions() -> None:
     mirrors and ``github-copilot``, and the two MiniMax M3.1 Flash rows), 24
     since the fold-back of 2026-11-25 (Claude Fable 5.2 on ``anthropic`` and
     ``opencode``), 26 since the fold-back of 2026-12-13 (MiniMax M4 on
-    ``minimax`` and ``minimax-cn``), and none carries it as ``false``. The two synthetic rows below pin both
+    ``minimax`` and ``minimax-cn``), 30 since the one of 2026-12-15
+    (MiniMax M4 Highspeed and DeepSeek Flash on both), and none carries it as
+    ``false``. The two synthetic rows below pin both
     answers, so a catalog refresh can move a row either way without touching
     this package.
     """
@@ -114,7 +116,7 @@ def test_the_catalog_flag_decides_in_both_directions() -> None:
         for model in _anthropic_messages_rows()
         if (model.compat or {}).get("forceAdaptiveThinking")
     ]
-    assert len(flagged) == 26
+    assert len(flagged) == 30
     assert {model.provider for model in flagged} == {
         "anthropic",
         "cloudflare-ai-gateway",
@@ -199,9 +201,11 @@ def test_the_fix_only_adds_rows() -> None:
     4.8 / 5-family rows across ``anthropic`` and its three mirrors (counted
     2026-09-09); 53 since the #172 fold-back of 2026-10-27, 58 since the one
     of 2026-11-25 (the five Claude Fable 5.2 rows), 60 since the one of
-    2026-12-13 (the two MiniMax M4 rows). Every adaptive row
-    the family fallback answers is a Claude id; the two MiniMax M3.1 Flash rows
-    and the two MiniMax M4 rows are adaptive by the catalog's flag alone.
+    2026-12-13 (the two MiniMax M4 rows), 64 since the one of 2026-12-15 (the
+    MiniMax M4 Highspeed and DeepSeek Flash rows on ``minimax`` and
+    ``minimax-cn``). Every adaptive row the family fallback answers is a Claude
+    id; the MiniMax M3.1 Flash, M4, M4 Highspeed and DeepSeek Flash rows are
+    adaptive by the catalog's flag alone.
     """
 
     rows = _anthropic_messages_rows()
@@ -211,7 +215,7 @@ def test_the_fix_only_adds_rows() -> None:
     for model in old:
         assert supports_adaptive_thinking(model) is True, model.id
     assert len(old) == 15
-    assert len(new) == 60
+    assert len(new) == 64
     for model in new:
         flagged = (model.compat or {}).get("forceAdaptiveThinking") is True
         assert "claude" in (model.id or "") or flagged, model.id

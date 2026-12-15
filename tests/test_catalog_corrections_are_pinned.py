@@ -429,7 +429,7 @@ def test_every_bedrock_eu_profile_is_served_from_an_eu_region() -> None:
 
 
 @pytest.mark.parametrize("provider", ["minimax", "minimax-cn"])
-@pytest.mark.parametrize("model_id", ["MiniMax-M3.1-Flash", "MiniMax-M4"])
+@pytest.mark.parametrize("model_id", ["MiniMax-M3.1-Flash", "MiniMax-M4", "MiniMax-M4-Highspeed"])
 def test_minimax_m3_1_flash_and_m4_are_adaptive_where_their_predecessors_are_not(
     provider: str, model_id: str
 ) -> None:
@@ -443,7 +443,12 @@ def test_minimax_m3_1_flash_and_m4_are_adaptive_where_their_predecessors_are_not
     with no map, while pi.dev's rows carry the flag and M3.1 Flash's map and
     models.dev lists ``low`` to ``max`` with no toggle. It takes M3.1 Flash's
     flag and map. models.dev says it takes no temperature; the adapter never
-    sends one here, because thinking is never disabled on this row."""
+    sends one here, because thinking is never disabled on this row.
+
+    The 2026-12-15 fold-back: ``MiniMax-M4-Highspeed`` inherited M4's flag but
+    no map, so it offered ``off`` (sent as ``thinking: disabled``) and
+    ``minimal`` and neither ``xhigh`` nor ``max``. models.dev lists ``low`` to
+    ``max`` with no toggle and pi.dev's rows carry M4's map; it takes M4's."""
 
     from aelix_ai.providers._anthropic_transforms import supports_adaptive_thinking
 
@@ -557,3 +562,24 @@ def test_huggingface_inkling_2_small_does_not_send_none_for_off() -> None:
     assert get_supported_thinking_levels(row)[0] == "minimal"
     mini = _row("huggingface", "thinkingmachines/Inkling-2-Mini")
     assert (mini.thinking_level_map or {})["off"] == "none"
+
+
+# === the fold-back of 2026-12-15, before 0.1.3 ===============================
+
+
+@pytest.mark.parametrize("provider", ["minimax", "minimax-cn"])
+def test_minimax_deepseek_flash_offers_deepseeks_tiers_adaptively(provider: str) -> None:
+    """It took the provider's sole wire with MiniMax's ``forceAdaptiveThinking``
+    and no map, so it offered ``off`` (sent as ``thinking: disabled``),
+    ``minimal`` and ``medium`` and no ``max``. models.dev lists effort ``[low,
+    high, max]``; pi.dev's rows carry the same flag with the map that names those
+    three and hides ``off``. models.dev also lists a toggle; ``off`` stays hidden
+    as on pi.dev and on every flagged MiniMax row, so it lands on ``low``.
+    Unmeasured: no MiniMax key."""
+
+    from aelix_ai.providers._anthropic_transforms import supports_adaptive_thinking
+
+    row = _row(provider, "DeepSeek-Flash")
+    assert supports_adaptive_thinking(row)
+    assert get_supported_thinking_levels(row) == ["low", "high", "max"]
+    assert (row.thinking_level_map or {})["off"] is None

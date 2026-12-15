@@ -20,6 +20,48 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
 
 ## [Unreleased]
 
+### Added
+
+- **18 models the catalog was missing**, folded back from models.dev and
+  OpenRouter with `scripts/refresh_catalog.py --apply` (RELEASING.md "Before
+  every release"). Both lists were fetched on 2026-12-15 at 21:31Z, and the
+  plan over them equals the plan over the copies fetched at 21:30Z. The catalog
+  goes from 2150 to 2168 rows across the same 35 providers. Compared row by row,
+  neither the generator nor the review removed, moved or changed a shipped row.
+  A second dry run at 21:38Z proposes nothing and no `off` or floor fill. The
+  new rows, by wire:
+  - 11 on Chat Completions: DeepSeek V4.1 Flash 1214 on OpenRouter, Hugging
+    Face's router and Cloudflare Workers AI, with the levels OpenRouter's public
+    list or models.dev names; GLM 5.3 `:free` on OpenRouter, with OpenRouter's
+    levels; four Cohere Command rows on Hugging Face; Inkling 2 Small on
+    `cerebras`, with the seven levels models.dev lists; Qwen4 35B-A3B on
+    `nvidia`, which sends no effort, as its shipped rows do; and opencode's
+    `deepseek-v4.1-flash-fast`.
+  - 7 on an Anthropic endpoint: 3 on Vercel's gateway (DeepSeek V4.1 Flash 1214,
+    QuiverAI Arrow 2.5 and Arrow 2.5 Telos), as every Vercel row is, and MiniMax
+    M4 Highspeed and DeepSeek Flash on `minimax` and `minimax-cn`.
+
+  Each uses an endpoint some shipped row of its provider already uses. pi.dev
+  lists 13 of the 18: 12 of those on pi.dev's endpoint and 12 with pi.dev's
+  thinking map. The generator skipped 379 others by its own rules (276 cannot
+  call a tool, 101 have no transport to inherit, 2 have no output or context
+  limit). The review corrected 5 of the new rows by hand. None was measured
+  against a provider:
+  - MiniMax M4 Highspeed on `minimax` and `minimax-cn` inherited MiniMax M4's
+    `forceAdaptiveThinking` but no thinking levels, so it offered `off` (sent as
+    `thinking: disabled`) and `minimal`, and neither `xhigh` nor `max`. It now
+    has MiniMax M4's levels, `low` to `max` with no `off`, as pi.dev's rows do;
+    models.dev lists effort `low` to `max` with no toggle.
+  - DeepSeek Flash on `minimax` and `minimax-cn` took the same flag and no
+    levels. It now offers `low`, `high` and `max`, the efforts models.dev lists,
+    and no `off`, as pi.dev's rows and every MiniMax row that thinks adaptively
+    do. models.dev also lists an on/off toggle for it; whether MiniMax takes
+    `thinking: disabled` there is unmeasured.
+  - opencode's `deepseek-v4.1-flash-fast` takes the DeepSeek V4.1 Flash map
+    (`off`, `low`, `high`, `max`), as opencode's shipped V4.1 Flash rows do
+    (ADR-0266's rule for a map-less DeepSeek V4 row). models.dev lists `low`,
+    `high` and `max` for it, with a toggle.
+
 ### Fixed
 
 - **RPC `set_thinking_level` and an extension's `set_thinking_level` refuse a value

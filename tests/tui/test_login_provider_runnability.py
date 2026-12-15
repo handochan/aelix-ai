@@ -549,12 +549,13 @@ def test_blocked_message_agrees_with_blocked_reason_for_every_catalog_row(
             elif reason == rm.BLOCKED_VERTEX_CONFIG:
                 assert "Google Cloud configuration" in message
             checked += 1
-    # 221 + 42 + 45 + 37 + 22 + 68, in _EXPECTED_BLOCKED order. Was 424 before
+    # 221 + 42 + 45 + 37 + 23 + 68, in _EXPECTED_BLOCKED order. Was 435 before
+    # the fold-back of 2026-12-15 (1 Cloudflare Workers AI row), 424 before
     # the fold-back of 2026-12-13 (8 Bedrock, 1 Mistral and 2 Vertex rows), 423 before
     # the fold-back of 2026-11-26, 402 before the fold-back of 2026-11-25, 298 before the #172 fold-back of 2026-10-27, 212 before #172 and 286 before the
     # 2026-09-08 refresh; every new row passed the per-row checks above, which
     # run first — this line only guards against the scan silently shrinking.
-    assert checked == 435
+    assert checked == 436
 
 
 def test_blocked_message_is_empty_for_a_runnable_model() -> None:
