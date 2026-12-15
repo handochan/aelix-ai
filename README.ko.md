@@ -99,7 +99,7 @@ uninstalling*에 있습니다. `uv tool uninstall aelix`로는 더 이상 제거
 3.14를 테스트합니다. 그래도 권장 경로는 설치 스크립트입니다 — `SHA256SUMS`를 검사하는
 것은 그것뿐입니다.
 
-> [PyPI에 정식 릴리즈 `0.1.2`](https://pypi.org/project/aelix/0.1.2/#files)가 게시되므로
+> [PyPI에 정식 릴리즈 `0.1.3`](https://pypi.org/project/aelix/0.1.3/#files)가 게시되므로
 > `uv tool install 'aelix[tui]'`와 `pipx install aelix`가 pre-release 플래그 없이 그것을 설치합니다
 > ([ADR-0240](docs/decisions/0240-a-pre-release-tag-publishes-to-pypi-too.md)).
 > `0.1.0b2` 전에는 네 PyPI 이름에 메타데이터만 담은 `0.0.0a0` 선점본이 올라가 있었습니다.
@@ -118,10 +118,10 @@ Ubuntu와 Windows에서 돕니다. Windows는 `v0.1.0-beta.2`에서 쓸 수 있�
 바르게 보고하며 `&&` 대신 PowerShell 문법을 썼고, TUI는 Windows 콘솔에서 제대로
 그려졌습니다. beta.2의 Windows 근거는 그게 전부입니다 — 사람 하나, 머신 하나, 로케일 하나, 그리고 초록 레그
 하나. 오래 돌려 본 적도, 두 번째 머신도, 세 번째 로케일도 없고, beta.2의 Windows
-수정 중 셋은 소스와 CI만으로 논증한 것입니다. 0.1.2에서는
+수정 중 셋은 소스와 CI만으로 논증한 것입니다. 0.1.3에서는
 [`release.yml`](.github/workflows/release.yml)의 `candidate-smoke` 잡이 후보 wheel을
 Windows·macOS·Linux에 설치하고, 게시 전에 설치된 명령으로 로컬 stub을 상대로 한 one-shot
-print 턴을 요구합니다. 이 게이트는 워크플로가 정의할 뿐이고, 그 자체가 0.1.2 후보가
+print 턴을 요구합니다. 이 게이트는 워크플로가 정의할 뿐이고, 그 자체가 0.1.3 후보가
 통과했다는 기록은 아닙니다.
 
 Windows 콘솔을 직접 여는 프로그램 — git 자격 증명 프롬프트,
@@ -344,14 +344,17 @@ MCP·확장 툴도 차단하고 대화형 실행은 그런 툴마다 먼저 묻�
 [정리 대상에서 벗어나는 프로세스](docs/guides/agent-profiles.md#resuming-an-agent)도 참고하세요
 ([#110](https://github.com/handochan/aelix-ai/issues/110)).
 
-### 0.1.2에서 열려 있는 것들
+### 0.1.3에서 열려 있는 것들
 
-아래 이슈들도 0.1.2에서 열려 있습니다. 각 줄은 언제 해당하는지 적고 이슈를 링크합니다.
-[CHANGELOG](CHANGELOG.md)의 `[0.1.2]` 절도 같은 이슈들로 시작하고, 이어서 설치 줄을 다시
+아래 이슈들도 0.1.3에서 열려 있습니다. 각 줄은 언제 해당하는지 적고 이슈를 링크합니다.
+[CHANGELOG](CHANGELOG.md)의 `[0.1.3]` 절도 같은 이슈들로 시작하고, 이어서 설치 줄을 다시
 돌리거나 `aelix extension restore`를 해도 아직 빠지는 것들(#926, ADR-0321의 Known
 limits), 설치 줄의 버전별 디렉터리 배치와 제약 조건이 아직 남기는 것들(#934·#932,
-ADR-0322·ADR-0324), `aelix --update`와 그 대화창이 남기는 것들(#124, ADR-0323)을 적습니다.
-Windows는 실험적입니다([플랫폼 지원](#플랫폼-지원)).
+ADR-0322·ADR-0324), `aelix --update`와 그 대화창이 남기는 것들(#124, ADR-0323), 그리고 이
+릴리스의 변경이 남기는 것들을 적습니다: 스트리밍되는 표와 짧은 터미널(#948·#706,
+ADR-0132·ADR-0287), 긴 세션을 다시 열 때 최근 메시지만 그리는 것과 `/resume` 선택기의
+캐시(#951, ADR-0328), 세션 보관·제거·복원(#952, ADR-0329), 호스트나 확장이 정하는
+thinking 단계(#949, ADR-0239). Windows는 실험적입니다([플랫폼 지원](#플랫폼-지원)).
 
 #### 평소 사용에서
 
@@ -368,11 +371,6 @@ Windows는 실험적입니다([플랫폼 지원](#플랫폼-지원)).
 - `defaultThinkingLevel`은 시작할 때만 적용됩니다. 추론하지 못하는 모델로 시작한 세션에서
   `/model`로 추론 모델로 바꾸면, `/thinking`으로 단계를 고를 때까지 thinking은 꺼진
   채입니다 ([#499](https://github.com/handochan/aelix-ai/issues/499)).
-- 답이 스트리밍되는 동안 표의 한 행이 live 창(12줄)보다 길어지면(80칸에서 공백 없는
-  700자짜리 셀, 또는 100단어쯤 되는 셀) 그 행이 끝나기 전에 앞줄이 스크롤백에 확정되고,
-  같은 행의 뒤 셀은 화면에 나오지 않습니다. 세션에는 남아 있어서 `/resume`으로 다시
-  그리면 보입니다
-  ([#948](https://github.com/handochan/aelix-ai/issues/948)).
 - `/cost`와 `/stats`는 내장 카탈로그 모델에만 값을 매깁니다. `models.json`에 정의한
   모델은 `cost`를 적어도 RPC `get_session_stats`가 `0.0`을, `/cost`가 `n/a`를 냅니다
   (`/cost`는 커스텀 프로바이더의 모델로 쟀습니다). 위임이 있었으면 둘 다 위임된 에이전트
@@ -411,8 +409,8 @@ Windows는 실험적입니다([플랫폼 지원](#플랫폼-지원)).
   때문입니다. 코드를 읽고 찾은 것입니다
   ([#168](https://github.com/handochan/aelix-ai/issues/168)).
 - 가이드 목록은 가이드 파일에서 생성되지 않고 손으로 관리됩니다. 이 README의
-  [문서](#문서) 줄은 가이드 16개 중 10개만 링크하고, `aelix docs`와
-  [가이드 목록](docs/guides/README.md)은 16개를 모두 보여 줍니다
+  [문서](#문서) 줄은 가이드 17개 중 10개만 링크하고, `aelix docs`와
+  [가이드 목록](docs/guides/README.md)은 17개를 모두 보여 줍니다
   ([#265](https://github.com/handochan/aelix-ai/issues/265)).
 - 슬래시 명령·RPC 명령·환경 변수에 문서 항목이 없어도 실패하는 CI 게이트가 없습니다.
   2026-09-12에 이 이슈가 센 바로는 다른 표면들과 함께 슬래시 명령 36개 중 20개, RPC
@@ -437,11 +435,6 @@ Windows는 실험적입니다([플랫폼 지원](#플랫폼-지원)).
   ([#876](https://github.com/handochan/aelix-ai/issues/876)).
 - RPC 호스트는 아직 실행 중 입력이 어디서 왔는지, 언제 소비되거나 철회됐는지 볼 수
   없습니다 ([#865](https://github.com/handochan/aelix-ai/issues/865)).
-- RPC `set_thinking_level`과 확장의 `set_thinking_level`은 어떤 문자열이든 단계로 받아
-  세션에 넘깁니다(실행해 보지 않고 코드에서 읽은 내용입니다). TUI의
-  `/thinking <level>`은 단계가 아닌 문자열을 거부하지만, 이 둘은 아직 그렇지 않습니다.
-  단계 이름을 소문자로 보내세요
-  ([#949](https://github.com/handochan/aelix-ai/issues/949)).
 
 #### 확장 작성자
 
