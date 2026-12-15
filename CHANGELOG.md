@@ -451,8 +451,8 @@ and what the thinking-level check leaves (#949: ADR-0239's amendment of
     M4 Highspeed and DeepSeek Flash on `minimax` and `minimax-cn`.
 
   Each uses an endpoint some shipped row of its provider already uses. pi.dev
-  lists 13 of the 18: 12 of those on pi.dev's endpoint and 12 with pi.dev's
-  thinking map. The generator skipped 379 others by its own rules (276 cannot
+  lists 13 of the 18: 12 of those on pi.dev's endpoint, and 12 with the same
+  thinking levels as pi.dev's row (6 with a map, 6 with none on either side). The generator skipped 379 others by its own rules (276 cannot
   call a tool, 101 have no transport to inherit, 2 have no output or context
   limit). The review corrected 5 of the new rows by hand. None was measured
   against a provider:

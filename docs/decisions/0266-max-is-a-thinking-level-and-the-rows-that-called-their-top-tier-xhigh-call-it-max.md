@@ -227,6 +227,9 @@ overwriting them.
 `test_every_deepseek_v4_completions_row_follows_pis_rule` keeps its exact checks. It names those
 three rows as derived-map rows, which must offer `high`, and counts the 27 the rule covers (23 +
 4). (Since the 0.1.2 fold-back of 2026-12-13 the test names four such rows, OpenRouter's
-`deepseek/deepseek-v4.1-flash-1017:tee` among them, and counts 28.)
+`deepseek/deepseek-v4.1-flash-1017:tee` among them, and counts 28; since the 0.1.3 fold-back of
+2026-12-15, six, V4.1 Flash 1214 on OpenRouter and on Cloudflare Workers AI added, and counts 29.
+Its opencode and opencode-go V4.1 Flash rows must hold the whole Flash map since the 0.1.3
+catalog review, not `low` alone.)
 `test_pis_max_rules_hold_on_every_row_they_cover` is unchanged. ADR-0264 §10 (2026-10-27)
 lists the fold-back's other corrections.
