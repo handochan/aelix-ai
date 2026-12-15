@@ -520,17 +520,17 @@ request asks the model to write are in [compaction.md](compaction.md).
 The bundled model catalog spans nine wire protocols; this build ships adapters
 for six of them. A provider is usable only if its protocol has an adapter.
 
-| Wire protocol (`api`)     | Adapter | Status | Notes |
-| ------------------------- | ------- | ------ | ----- |
-| `openai-completions`      | ✅ | verified | Also carries `openrouter`, `cloudflare-workers-ai`, `groq`, `deepseek`, `xai`, … |
-| `anthropic-messages`      | ✅ | verified | Also carries `minimax` and the Xiaomi token-plan providers |
-| `openai-responses`        | ✅ | 🧪 experimental | |
-| `openai-codex-responses`  | ✅ | 🧪 experimental | ChatGPT Plus/Pro OAuth |
-| `google-generative-ai`    | ✅ | 🧪 experimental | Hidden until `GEMINI_API_KEY` resolves |
-| `google-vertex`           | ✅ | 🧪 experimental | Hidden until GCP auth resolves |
+| Wire protocol (`api`) | Adapter | Status | Notes |
+| --- | --- | --- | --- |
+| `openai-completions` | ✅ | verified | Also carries `openrouter`, `cloudflare-workers-ai`, `groq`, `deepseek`, `xai`, … |
+| `anthropic-messages` | ✅ | verified | Also carries `minimax` and the Xiaomi token-plan providers |
+| `openai-responses` | ✅ | 🧪 experimental | |
+| `openai-codex-responses` | ✅ | 🧪 experimental | ChatGPT Plus/Pro OAuth |
+| `google-generative-ai` | ✅ | 🧪 experimental | Hidden until `GEMINI_API_KEY` resolves |
+| `google-vertex` | ✅ | 🧪 experimental | Hidden until GCP auth resolves |
 | `bedrock-converse-stream` | ❌ | **not supported** | `amazon-bedrock` |
-| `azure-openai-responses`  | ❌ | **not supported** | `azure-openai-responses` |
-| `mistral-conversations`   | ❌ | **not supported** | `mistral` |
+| `azure-openai-responses` | ❌ | **not supported** | `azure-openai-responses` |
+| `mistral-conversations` | ❌ | **not supported** | `mistral` |
 
 The three unsupported protocols have no adapter in this build, so
 `amazon-bedrock`, `azure-openai-responses` and `mistral` are hidden in the
@@ -555,7 +555,8 @@ Models that support extended reasoning accept a thinking level:
 aelix --thinking medium --model anthropic/claude-sonnet-4-6 "..."
 ```
 
-Valid levels: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Inside
+Valid levels: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Over RPC or
+from an extension, any other value, `HIGH` too, is refused (#949). Inside
 the TUI, `/thinking` opens a picker over the levels the current model supports
 (`/settings` → **Thinking level** cycles them instead), and `/thinking <level>`
 sets one directly. Whichever you use, the 🧠 statusline segment shows the new

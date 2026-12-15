@@ -994,7 +994,7 @@ async def test_a_tree_navigation_writes_what_a_cancelled_release_left_queued_on_
 async def test_a_write_made_while_a_drain_is_appending_waits_for_it() -> None:
     """The drain detaches the queue before it appends, so an empty queue does
     not mean nothing is in flight. Here the drain started by ``low`` is parked
-    on ``medium``'s append with ``low`` detached behind it; ``x`` set meanwhile
+    on ``medium``'s append with ``low`` detached behind it; ``high`` set meanwhile
     must still go behind both, not straight to the session."""
 
     h, session, first, release = await _parked_release_flush()
@@ -1018,27 +1018,27 @@ async def test_a_write_made_while_a_drain_is_appending_waits_for_it() -> None:
     assert called == ["medium"]
     assert h._pending_session_writes == []  # medium and low both detached
 
-    # ``x``'s select hook runs, then nothing in the setter awaits before its
-    # write: the test resumes only once ``x`` has parked — on the drain, or
+    # ``high``'s select hook runs, then nothing in the setter awaits before its
+    # write: the test resumes only once ``high`` has parked — on the drain, or
     # (the defect) inside a direct append.
     selected = asyncio.Event()
 
     async def on_select(event: Any, *_args: Any) -> None:
-        if event.level == "x":
+        if event.level == "high":
             selected.set()
 
     h.hooks.on("thinking_level_select", on_select)  # type: ignore[call-overload]
-    x = asyncio.ensure_future(h.set_thinking_level("x"))
+    x = asyncio.ensure_future(h.set_thinking_level("high"))
     await asyncio.wait_for(selected.wait(), WAIT)
-    assert called == ["medium"], "x went straight to the session past the drain"
-    assert [w.thinking_level for w in h._pending_session_writes] == ["x"]  # type: ignore[union-attr]
+    assert called == ["medium"], "high went straight to the session past the drain"
+    assert [w.thinking_level for w in h._pending_session_writes] == ["high"]  # type: ignore[union-attr]
 
     release.set()
     await asyncio.wait_for(asyncio.gather(low, x), WAIT)
 
     assert h._pending_session_writes == []
-    assert called == ["medium", "low", "x"]
-    assert await _thinking_levels(session) == ["medium", "low", "x"]
+    assert called == ["medium", "low", "high"]
+    assert await _thinking_levels(session) == ["medium", "low", "high"]
 
 
 async def _an_idle_drain_parked_on_medium() -> tuple[
@@ -1145,40 +1145,41 @@ async def test_a_tree_navigation_entering_while_a_drain_appends_waits_for_it() -
     _assert_idle(h)
 
 
-async def _a_prompt_cancelled_at_its_entry_drain_with_x_queued() -> tuple[
+async def _a_prompt_cancelled_at_its_entry_drain_with_a_level_queued() -> tuple[
     AgentHarness, Session, asyncio.Event, asyncio.Future[Any], asyncio.Future[Any]
 ]:
     """#334 verification P1's shape, up to the release: a second prompt waits
-    at its entry for the idle drain, ``x`` is set under its claim (phase
+    at its entry for the idle drain, ``high`` is set under its claim (phase
     "turn", so it queues), and the prompt is cancelled there. Its release now
-    waits for the drain — parked, with ``x`` still queued and not on disk."""
+    waits for the drain — parked, with ``high`` still queued and not on disk."""
 
     h, session, gate, low = await _an_idle_drain_parked_on_medium()
     second = asyncio.ensure_future(h.prompt("second"))
     await _settle()
     assert h.phase == "turn" and not second.done()
-    await h.set_thinking_level("x")
-    assert [w.thinking_level for w in h._pending_session_writes] == ["x"]  # type: ignore[union-attr]
+    await h.set_thinking_level("high")
+    assert [w.thinking_level for w in h._pending_session_writes] == ["high"]  # type: ignore[union-attr]
 
     second.cancel()
     await _settle()
     assert await _thinking_levels(session) == [], (
-        "the cancelled prompt's release wrote x ahead of the drain's medium and low"
+        "the cancelled prompt's release wrote high ahead of the drain's medium and low"
     )
     assert h.phase == "turn" and not second.done()
-    assert [w.thinking_level for w in h._pending_session_writes] == ["x"]  # type: ignore[union-attr]
+    assert [w.thinking_level for w in h._pending_session_writes] == ["high"]  # type: ignore[union-attr]
     return h, session, gate, low, second
 
 
 async def test_a_prompt_cancelled_at_its_entry_drain_releases_behind_the_drain() -> None:
     """R1 of the #334 verification. The entry drain waited for the in-flight
     drain, but the release flushed without the lock: cancelled at its entry,
-    the prompt wrote ``x`` (queued under its claim) while the other drain
+    the prompt wrote ``high`` (queued under its claim) while the other drain
     still held ``medium`` and ``low`` — on 000bc8f5 ``P1 final on disk:
-    ['x', 'medium', 'low'] live x restored low``. The release now drains
-    through the lock: ``x`` lands last, and the cancel still releases."""
+    ['x', 'medium', 'low'] live x restored low`` (the level was the string
+    ``x`` then; the setter refuses it since #949). The release now drains
+    through the lock: ``high`` lands last, and the cancel still releases."""
 
-    h, session, gate, low, second = await _a_prompt_cancelled_at_its_entry_drain_with_x_queued()
+    h, session, gate, low, second = await _a_prompt_cancelled_at_its_entry_drain_with_a_level_queued()
 
     gate.set()
     await asyncio.wait_for(low, WAIT)
@@ -1186,44 +1187,44 @@ async def test_a_prompt_cancelled_at_its_entry_drain_releases_behind_the_drain()
         await asyncio.wait_for(second, WAIT)
 
     assert h._pending_session_writes == []
-    assert await _thinking_levels(session) == ["medium", "low", "x"]
-    assert (await session.build_context()).thinking_level == "x"
+    assert await _thinking_levels(session) == ["medium", "low", "high"]
+    assert (await session.build_context()).thinking_level == "high"
     _assert_idle(h)
 
 
 async def test_a_second_cancel_while_the_release_waits_for_a_drain_still_releases() -> None:
     """"A cancel always releases" holds when the release itself is cancelled
     while it waits for the drain lock: the ``CancelledError`` leaves through
-    the inner ``finally`` like the first. ``x`` stays queued, and the drain
+    the inner ``finally`` like the first. ``high`` stays queued, and the drain
     holding the lock writes it when its loop comes round — after ``medium``
     and ``low``."""
 
-    h, session, gate, low, second = await _a_prompt_cancelled_at_its_entry_drain_with_x_queued()
+    h, session, gate, low, second = await _a_prompt_cancelled_at_its_entry_drain_with_a_level_queued()
 
     second.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(second, WAIT)
     _assert_idle(h)
-    assert [w.thinking_level for w in h._pending_session_writes] == ["x"]  # type: ignore[union-attr]
+    assert [w.thinking_level for w in h._pending_session_writes] == ["high"]  # type: ignore[union-attr]
     assert h._drain_lock.locked()  # still the setter's drain
 
     gate.set()
     await asyncio.wait_for(low, WAIT)
 
     assert h._pending_session_writes == []
-    assert await _thinking_levels(session) == ["medium", "low", "x"]
+    assert await _thinking_levels(session) == ["medium", "low", "high"]
     _assert_idle(h)
 
 
 async def test_a_release_with_nothing_queued_waits_for_the_drain_appending_its_write() -> None:
     """The release drains through the lock even when its OWN queue is empty.
-    ``x`` is set under the second prompt's claim while that prompt waits at
+    ``high`` is set under the second prompt's claim while that prompt waits at
     its entry for an idle setter's drain; the drain's loop comes round,
-    detaches ``x`` and parks on its append — the queue is empty, the lock
+    detaches ``high`` and parks on its append — the queue is empty, the lock
     held. The prompt is cancelled there. Its release must wait for that drain:
-    ``prompt()`` returns only once ``x`` is on disk. With the release draining
+    ``prompt()`` returns only once ``high`` is on disk. With the release draining
     only when something is queued (#334 round-4 verification sabotage M10,
-    which left every test green) it went idle at once with ``x`` still in
+    which left every test green) it went idle at once with ``high`` still in
     flight — probe H6: ``#2 done True phase idle on disk ['medium', 'low']``."""
 
     h, session, gate, low = await _an_idle_drain_parked_on_medium()
@@ -1242,15 +1243,15 @@ async def test_a_release_with_nothing_queued_waits_for_the_drain_appending_its_w
     second = asyncio.ensure_future(prompt_second())
     await _settle()
     assert h.phase == "turn" and not second.done()
-    await h.set_thinking_level("x")
-    assert [w.thinking_level for w in h._pending_session_writes] == ["x"]  # type: ignore[union-attr]
+    await h.set_thinking_level("high")
+    assert [w.thinking_level for w in h._pending_session_writes] == ["high"]  # type: ignore[union-attr]
 
     x_reached = asyncio.Event()
     x_gate = asyncio.Event()
     medium_parked_append = session.append_thinking_level_change
 
     async def append(level: str) -> Any:
-        if level == "x":
+        if level == "high":
             x_reached.set()
             await x_gate.wait()
         result = await medium_parked_append(level)
@@ -1260,7 +1261,7 @@ async def test_a_release_with_nothing_queued_waits_for_the_drain_appending_its_w
     session.append_thinking_level_change = append  # type: ignore[method-assign]
     gate.set()
     await asyncio.wait_for(x_reached.wait(), WAIT)
-    # The precondition: the setter's drain holds ``x`` detached, in flight.
+    # The precondition: the setter's drain holds ``high`` detached, in flight.
     assert written == ["low"]
     assert await _thinking_levels(session) == ["medium", "low"]
     assert h._pending_session_writes == []
@@ -1280,10 +1281,10 @@ async def test_a_release_with_nothing_queued_waits_for_the_drain_appending_its_w
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(second, WAIT)
 
-    assert written_when_prompt_returned == [["low", "x"]], (
-        "prompt() returned before x was on disk"
+    assert written_when_prompt_returned == [["low", "high"]], (
+        "prompt() returned before high was on disk"
     )
-    assert await _thinking_levels(session) == ["medium", "low", "x"]
+    assert await _thinking_levels(session) == ["medium", "low", "high"]
     assert h._pending_session_writes == []
     _assert_idle(h)
 

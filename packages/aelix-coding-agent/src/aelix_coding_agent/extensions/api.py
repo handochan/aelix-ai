@@ -2399,7 +2399,15 @@ class ExtensionAPI:
         return self._runtime.actions.get_thinking_level()
 
     def set_thinking_level(self, level: str) -> None:
-        """Pi ``setThinkingLevel`` (``types.ts:1234``)."""
+        """Pi ``setThinkingLevel`` (``types.ts:1234``).
+
+        ``level`` is one of ``off``, ``minimal``, ``low``, ``medium``, ``high``,
+        ``xhigh`` and ``max``, exactly as written. Anything else (``HIGH``, a typo, a
+        value that is not a string) raises ``AgentHarnessError`` with code
+        ``invalid_argument`` here, in this call, and nothing is set, fired or recorded
+        (#949); pi clamps it silently instead. A level the current model does not offer
+        is set, and clamped when the request is built.
+        """
 
         self._runtime.assert_active()
         self._runtime.actions.set_thinking_level(level)

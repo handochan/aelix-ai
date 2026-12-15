@@ -706,9 +706,24 @@ async def _handle_set_thinking_level(
     harness: AgentHarness,
     cmd: RpcCommandSetThinkingLevel,
 ) -> RpcResponse:
-    """Pi parity: ``rpc-mode.ts:317-319`` (set_thinking_level handler)."""
+    """Pi parity: ``rpc-mode.ts:317-319`` (set_thinking_level handler).
 
-    await harness.set_thinking_level(cmd.level)
+    #949: a ``level`` that is not one of the seven thinking levels, exactly as written
+    (``HIGH`` and ``5`` included), is answered ``success: false`` with the harness's
+    message, as ``set_steering_mode`` answers its ``ValueError``, and nothing is set or
+    recorded. pi's setter clamps it to the model's first level instead (ADR-0239's #949
+    amendment). Any other raise, a ``thinking_level_select`` handler's, leaves through
+    :func:`_handle_command`'s arm as before.
+    """
+
+    from aelix_agent_core.harness.core import AgentHarnessError
+
+    try:
+        await harness.set_thinking_level(cmd.level)
+    except AgentHarnessError as exc:
+        if exc.code != "invalid_argument":
+            raise
+        return RpcErrorResponse(id=cmd.id, command="set_thinking_level", error=str(exc))
     return RpcSuccessResponse(id=cmd.id, command="set_thinking_level")
 
 
