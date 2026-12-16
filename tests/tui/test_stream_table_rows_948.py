@@ -38,6 +38,7 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.data_structures import Size
 from prompt_toolkit.input.defaults import create_pipe_input
 from prompt_toolkit.layout.containers import Window
+from prompt_toolkit.output import DummyOutput
 from prompt_toolkit.output.vt100 import Vt100_Output
 from rich.console import Console
 from rich.style import Style
@@ -1000,14 +1001,18 @@ async def test_the_room_is_the_rows_the_pending_area_leaves() -> None:
 
 
 async def test_the_running_chrome_lends_its_own_room(monkeypatch: pytest.MonkeyPatch) -> None:
-    chrome = AelixChrome()
-    lent: list[list[Callable[[], int | None]]] = []
+    # A pipe and a dummy output: a bare chrome asks prompt_toolkit for the real
+    # terminal, which a Windows runner without a console refuses
+    # (NoConsoleScreenBufferError, CI on PR #953).
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        chrome = AelixChrome()
+        lent: list[list[Callable[[], int | None]]] = []
 
-    async def run_async() -> None:
-        lent.append(list(stream._TAIL_ROOMS))
+        async def run_async() -> None:
+            lent.append(list(stream._TAIL_ROOMS))
 
-    monkeypatch.setattr(chrome.app, "run_async", run_async)
-    await chrome.run()
+        monkeypatch.setattr(chrome.app, "run_async", run_async)
+        await chrome.run()
     assert lent == [[chrome.stream_room]]
     assert stream._TAIL_ROOMS == []
 
@@ -1099,7 +1104,8 @@ def test_the_rows_that_fit_go_in_their_order() -> None:
 
 
 def test_the_widgets_above_keep_their_text_for_every_reader() -> None:
-    chrome = AelixChrome()
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        chrome = AelixChrome()
     chrome.set_widget("__stream__", ["one", "two"])
     above = chrome._render_widgets_above()
     assert above.value == "one\ntwo" and "two" in str(above)
