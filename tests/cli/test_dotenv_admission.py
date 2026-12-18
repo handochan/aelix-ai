@@ -1595,6 +1595,10 @@ def test_the_credential_value_notice_says_why_and_offers_no_hatch(
 ) -> None:
     """A bad value is not the generic refusal: the hatch cannot help, an export can."""
 
+    # The notice includes the .env path, so make sure a harmless occurrence of
+    # "touch" there does not look like the rejected value was echoed.
+    tmp_path = tmp_path / "touchdown"
+    tmp_path.mkdir()
     monkeypatch.delenv("EVIL_API_KEY", raising=False)
     _load(tmp_path / ".env", "EVIL_API_KEY=a[$(touch PWNED)]\n")
     err = capsys.readouterr().err
@@ -1604,7 +1608,7 @@ def test_the_credential_value_notice_says_why_and_offers_no_hatch(
     assert "arithmetic" in line
     assert "Export it in your own shell" in line
     assert "AELIX_DOTENV_ALLOW" not in line
-    assert "touch" not in line
+    assert "$(touch PWNED)" not in line
 
 
 def test_a_credential_value_with_a_trailing_comment_is_refused(tmp_path, monkeypatch) -> None:
