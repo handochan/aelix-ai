@@ -552,6 +552,7 @@ class ToolExecutionEndHookEvent(HookEvent):
     tool_name: str = ""
     is_error: bool = False
     type: Literal["tool_execution_end"] = "tool_execution_end"
+    result: ToolResult | None = None  # #839: what the ``tool_result`` hooks left, as pi's
 
 
 # --- Session events (Sprint 4b Phase 2.2.2 — payload extensions per P-17/P-20) ---

@@ -29,6 +29,9 @@ only to its own teardown, and leaves a gate up that went up after a hold that en
 forgets the retired gates once no gate is up.
 Amended 2026-12-27 (#855): a run a host's `children/stop` ended says so, in its end frame and in what
 the model reads (D4); see the note "(2026-12-27, #855)".
+Amended 2026-12-27 (#839): the copy a later prompt carries is what the call's `tool_result` and
+`message_end` hooks left of the report, or a notice of the cancel when that is not known (D2 rule 4,
+K1; K2 is replaced), and `tool_execution_end` carries the result (F3); see the note "(2026-12-27, #839)".
 Date: 2026-11-19
 Issue: #800 (a cancelled delegation's report does not reach an ACP client and is gone after a
 reopen), taken into #612's lane by the owner (2026-11-18: "네 진행하세요"; lane b7f landed first).
@@ -113,7 +116,10 @@ turn), `_owed_messages()` checks each record in order against the session's comm
    the branch's first entry (the leaf had been moved to the root, so no entry was before it) is
    placed too (verify round 2 F1: on `9acd9ea0` the next prompt sent it again);
 4. otherwise the report goes out as a user message ahead of the prompt (the base's message, in the
-   base's place) and the record stays.
+   base's place) and the record stays. *Amended 2026-12-27 (#839): what goes out is the report as
+   rendered only when the call's hooks left it so; what they left of it, under the head and in one
+   fence, when they changed it; and a notice of the cancel with none of its text when what they left is
+   not known or is `loop.CUT_TEXT`.*
 
 Only 1–3 retire a record, so a later `before_agent_start` handler that raises, a copy whose append
 fails, or an Esc that withdraws the copy leaves it for the next check. The helper returns at once when
@@ -512,11 +518,16 @@ Each is a narrowing under the lead's rule for r5: outside the guarantee the beha
   in its JSONL append before the bytes, or when that append fails before its bytes (told at the
   run's end, D2). The model then gets it at the next prompt in the same process as a user message, as
   before #800; a reopen in a new process before that prompt has no report. A harness with no session
-  is always in this case (D1).
-- **K2 — the copy is raw.** That user message is the report as rendered: a `tool_result` or
-  `message_end` hook's rewrite of the call's result is not applied to it (it never was), and a hook
-  that rewrites the report to exactly `loop.CUT_TEXT` is read as "not carried", so the raw copy
-  follows.
+  is always in this case (D1). *Amended 2026-12-27 (#839): the message holds the report only as far as
+  the hooks had finished with it (D2 rule 4). After a `tool_result` hook that raised, a second cancel in
+  the `tool_result` or `message_end` hooks, or a cancel that ended the run's `agent_end` before the
+  extension had read the result, it is the notice, so what the agent did is then in the agent's own
+  session file only. A harness with no session still queues the report as rendered (the note's limits).*
+- **K2 — the copy is what the hooks left.** *Replaced 2026-12-27 (#839).* A `tool_result` or
+  `message_end` hook's rewrite of the call's result is applied to the copy, and a rewrite to exactly
+  `loop.CUT_TEXT`, still read as "not carried", is followed by the notice. Until then the copy was the
+  report as rendered in both cases. What still holds: a hook that fails open keeps the text (the note's
+  limits).
 - **K3 — copies of a session.** *Rewritten 2026-11-22 (#854).* A fork now settles the outgoing turn
   before it copies (D3), so a clone taken while a delegation runs holds the `agent` call's result,
   the report. What still holds: a copy `at` any entry other than the leaf the session had when the
@@ -705,7 +716,7 @@ ADR-0308's.
   channel's version fallback (ADR-0308 K10). *Amended 2026-11-20 (#612, lane L3): aelix-acp PR #39
   builds F9 as one abort at once per cancel and a re-abort only 2 s later while the turn still
   streams (K5's amendment).* *Amended 2026-11-22: #854 builds F8 for every fork that copies during a
-  turn.*
+  turn.* *Amended 2026-12-27: #839 builds F3.*
 - Complexity (ruff 0.15.13, `--isolated --select C901`; part A's `c901-diff.txt`, part B's): no
   listed score rose (`run_rpc_mode` 45, `RpcControlPlane._dispatch` 26 → 25, `runtime._run` 21,
   `_async_main` 156); `CommandWire.request` 9 → 10, `handle` 9 → 10, `capabilities` 7 → 9; no new
@@ -1311,3 +1322,121 @@ the request that carries the notice (POSIX only; fails on `b0e5f241`). **Live** 
 `sleep 60` gave an end frame with that reason, and the notice `children/notices` placed says "The
 delegated agent did not finish: stopped by the RPC host (children/stop)". Transcripts:
 `.omc/specs/batch-2026-12-27/839-855/live/`.
+
+## Note (2026-12-27, #839): a report's copy says no more than the call's hooks left
+
+Before (`b0e5f241`, macOS, a JSONL session, a scripted model): when rule 2 of D2 did not find the
+report, the next prompt's copy was the report as rendered. So text a redacting hook had removed, or
+never finished with, went to the model and into the session file: after a `tool_result` hook that
+raises (K1), a rewrite to exactly `loop.CUT_TEXT` by either hook (K2), a second cancel in either hook,
+a masked result whose append failed, and a masked result that landed and that `navigate_tree` then
+moved the leaf off (found by this change's design). A masked result that rule 2 finds never had a copy.
+
+**What a copy says now.**
+
+| The call's result, after its hooks | The copy |
+| --- | --- |
+| the report as rendered | the report as rendered, byte for byte |
+| anything else with text in it | that text, under `CANCEL_REPORT_HEAD` and in one fence |
+| empty, or nothing but the report's own frame | the notice |
+| `loop.CUT_TEXT`: a `tool_result` hook raised, a second cancel landed in one, or either hook wrote it | the notice |
+| not seen: a second cancel landed in its `message_end`, or ended the run's `agent_end` early | the notice |
+
+The notice is `aggregate.CANCEL_REPORT_WITHHELD`. It opens as a report does (`CANCEL_REPORT_OPENING`: no
+user wrote it, the call was stopped, the stop was intended), then says that an agent ran and left a
+report, that the text is left out because it did not become the call's result, so what the agent did is
+not known, and that the work may be partly done. That it takes the raw report's place where the hooks'
+result is unknown is the lead's call of 2026-12-27; #839 asks for it. Rules 1–3, how a copy is placed and
+how it is retried are unchanged; a copy sent again says the same.
+
+It does not go under `CANCEL_REPORT_HEAD`, which ends "What it had done:". An earlier form that went on
+"withheld." there was read as what the agent had done: asked that in one sentence,
+`qwen/qwen3.6-35b-a3b` (OpenRouter, one conversation replayed 12 times) answered that the agent did
+nothing or "withheld" its action in 12 of 12, and in 11 of 12 in the verify round's own replay; with the
+text above in 1 of 36 (three replays). Other models were not asked about this text; `claude-haiku-4.5`
+and `gpt-4.1-mini` showed no such difference between that form and a similar rewording (8 answers to
+each). Nothing in the product recognises a report by that head: `aggregate` writes it and takes it out
+of a result a hook changed, and a copy is placed by its session entry.
+
+**Where the text is read.** At the end of the call's own run, from the messages `agent_end` carries
+(`extension._result_left`, kept as `OwedReport.left`): from the end back to the answer that made the
+call, so a result of an earlier answer under a reused id is not taken, nor another tool's under the same
+id in that answer (the result's `tool_name` says which tool answered; one without a name, which a
+`message_end` hook's replacement can leave out, is read). The harness puts a message into live state
+after its `message_end` hooks and before its append, so a result whose append failed is there, hooked.
+`tool_execution_end` comes before `message_end` and would show the text too early. A record that its own
+run's end showed nothing for is settled as unknown when its first copy is built, so a later run's result
+under the same id is not taken either. `compact()` and `navigate_tree()` are refused from the call's
+hooks to `agent_end` ("requires idle harness"); a `/compact` after the run, or a host that moves the
+session's leaf itself during it, changes neither the text nor that there is one copy.
+
+**The frame is built again, not checked.** A copy is a user-role message and may hold what a child
+wrote. Whatever a hook takes from the report or puts around it, `aggregate.refenced_cancel_report` takes
+out what is left of the old frame and puts the rest under the head in one fence, with any head or tag
+still in it neutralised as `_fenced_report` does. So a hook's own note, and a batch report's line about
+the positions that had no agent, stand inside the fence in a report a hook changed.
+
+**What is given up.** The notice tells the model nothing of what the agent did. With a hook it takes a
+`tool_result` hook that raises, a result emptied or rewritten to the cut text, a `message_end`
+replacement that gives the result another tool's name, or a second Esc while a `tool_result` or
+`message_end` hook runs. aelix registers neither hook itself; a manifest's subprocess hook
+on `tool_result` is one, and it never raises (`extensions/subprocess_hooks.py`; read, not run).
+
+With no hook at all it takes two things together. The extension never reads the result from the run's
+`agent_end`: a second Esc ends that event first, an embedder cancels `prompt()` itself, after which none
+is sent, or an `agent_end` handler that an embedder put ahead of the extension's raises. And the result is
+then not on the branch, because its append failed or the leaf was moved. `b0e5f241` sent the whole report
+there (`test_with_no_hook_a_second_esc_that_ends_the_runs_end_gives_the_notice`; the embedder's two cases,
+with a failed append, were run and are not shipped tests). Otherwise, with no such hook, the copy is still the
+whole report after a failed append, a second cancel in the append and a moved leaf, and two Escs in one
+loop turn on a real child that ignores SIGTERM leave the whole report as the call's result.
+
+**`ToolExecutionEndHookEvent.result`** (F3; a public hook event gains an optional last field, `None` by
+default, so a handler or a caller that builds the event is unchanged): the `ToolResult` after the
+`tool_result` hooks and before the `message_end` ones; `loop.CUT_TEXT` when a `tool_result` hook raised
+on a cancelled call; the refusal for a call that was blocked or whose tool does not exist, on which no
+`tool_result` hook runs. It is the kernel's own object and not the stored message: the message is built
+from it afterwards with a content list of its own, so a handler that changes `result.content` in place
+changes what is stored, and a change made once `message_end` runs does not (both run, one call at a time
+and in a parallel batch). The copy does not use it. pi's `ToolExecutionEndEvent` carries `result`
+(`packages/coding-agent/src/core/extensions/types.ts:1173-1183`, `origin/main` `295ba95efc`).
+
+**Limits.**
+
+- A hook that fails open keeps the text: a `message_end` hook that raises leaves the message as it was
+  (ADR-0145), so the unmasked report is the call's result in the file, and in a copy when that append
+  fails (both run in this lane); a `tool_result` handler registered with `error_mode="continue"` is the
+  other (`docs/guides/tools.md`).
+- A harness with no session queues the report as rendered (K1), whatever a hook made of the call's
+  result: `AgentsExtension._execute` finds no session when the call begins, and its cancel path goes to
+  `_queue_report` (`send_message(trigger_turn=False)`, the next-turn queue) instead of an owed record. Only
+  an embedder that builds an `AgentHarness` with no session gets there. The CLI's `--no-session` has one in
+  memory (`cli/entry.py`, `MemorySessionStorage`): a `--mode rpc --no-session` parent with a `tool_result`
+  hook that raises sent the notice (run, verify round 1).
+- A host that writes a result or a leaf to the session storage itself is judged by rules 1–3 as before.
+- An answer with two `agent` calls under one id: when the first finished and a second Esc keeps the
+  second's result out, the copy says of the stopped call what the first had done (run). `b0e5f241` sent
+  the right report there. Such ids come only from a provider that repeats one.
+- Rule 2 looks for the tool's name: a result that landed after a `message_end` replacement left the name
+  out gets a copy beside it, once, masked as the result is (run); `b0e5f241` sent that copy unmasked.
+
+pi: its `subagent` example returns "aborted" as the tool result and sends no copy later (read), so it
+has no such path. A `tool_result` hook that raises in pi leaves the result as it was; aelix withholds it
+on a cancelled call (ADR-0290).
+
+**How it is held.** `tests/agents_ext/test_masked_report_copy_839.py` (52 cases) reads every later
+request, the reopened session and the file's bytes for a synthetic secret. It imports names `b0e5f241`
+has not; with those added there, 32 cases fail: 29 on the secret, or on the report without the hook's
+change, one on `OwedReport.left`, and the two of the limit with no hook, where the whole report went
+out. The other 20 are guards or run only what this change adds.
+`tests/harness/test_tool_end_hook_result_839.py` (10 cases, all fail there) holds the event's field and
+its place before `message_end`. `tests/agents_ext/test_cancelled_report_owed_800.py` now tells the
+report from the notice: 8 of its tests get the notice where `b0e5f241` sent the report. **Live**
+(2026-12-27, macOS, `qwen/qwen3.6-35b-a3b` on OpenRouter, a `--mode rpc` parent, a real agent that
+had read a synthetic secret from a file and said it, an abort during its `sleep 60`, a second prompt,
+then a reopen with `--session`; one run each), with a `tool_result` hook from an `-e` extension: one that raises gave a
+session file with the secret in it twice on `b0e5f241` (the copy, and the model's answer repeating it)
+and not at all here, where the notice went out; one that masks gave one masked result, no copy and no
+hit. Those runs sent earlier forms of the notice; one more with its present text and a hook that raises
+(2026-12-28) had the secret nowhere either, and the model answered that it could not say what the agent
+had completed. Transcripts: `.omc/specs/batch-2026-12-27/839-855/live/`.

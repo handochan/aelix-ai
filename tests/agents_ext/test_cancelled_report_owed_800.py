@@ -47,7 +47,7 @@ from aelix_agent_core.harness.hooks import MessageEndEventResult, ToolResultPatc
 from aelix_agent_core.session import JsonlSessionStorage, LocalFileSystem, Session
 from aelix_agent_core.session.fs import NotAttempted
 from aelix_agents import extension as agents_extension
-from aelix_agents.aggregate import CANCEL_REPORT_HEAD
+from aelix_agents.aggregate import CANCEL_REPORT_HEAD, CANCEL_REPORT_OPENING, CANCEL_REPORT_WITHHELD
 from aelix_ai.messages import (
     AssistantMessage,
     TextContent,
@@ -68,7 +68,7 @@ from tests.agents_ext.test_tool_and_security import _bench, _write_profile
 
 CUT = core_loop._CUT_TEXT  # the alias exists on the base too; ``CUT_TEXT`` is #800's name
 REDACTED = "[redacted]"
-# ASCII words of ``CANCEL_REPORT_HEAD``: a JSONL line escapes its non-ASCII characters.
+# ASCII words of ``CANCEL_REPORT_OPENING``: a JSONL line escapes its non-ASCII characters.
 _HEAD_WORDS = "stopped when the turn was cancelled"
 ANNOTATED = "[annotated] "
 
@@ -89,6 +89,8 @@ def _kinds(messages: list[Any]) -> list[str]:
             out.append(f"{message.role}(redacted)")
         elif text.startswith(ANNOTATED):
             out.append(f"{message.role}(annotated)")
+        elif text == CANCEL_REPORT_WITHHELD:
+            out.append(f"{message.role}(notice)")
         elif CANCEL_REPORT_HEAD in text:
             out.append(message.role)
     return out
@@ -287,10 +289,10 @@ async def test_a_copy_whose_append_fails_is_injected_again_and_the_file_keeps_on
     await run.harness.prompt("p2")
     await run.harness.prompt("p3")
 
-    assert run.request(2) == ["user"]
-    assert run.request(3) == ["user"], "the copy that never reached the file is injected again"
-    assert run.request(4) == ["user"], "read from the file; none injected beside it"
-    assert await run.file() == ["user"]
+    assert run.request(2) == ["user(notice)"]
+    assert run.request(3) == ["user(notice)"], "the copy that never reached the file is injected again"
+    assert run.request(4) == ["user(notice)"], "read from the file; none injected beside it"
+    assert await run.file() == ["user(notice)"]
     assert _owed(run) == {}
 
 
@@ -302,7 +304,7 @@ def _redact_copies(run: _Run) -> None:
 
     async def rewrite(event: Any, _ctx: Any) -> MessageEndEventResult | None:
         message = event.message
-        if message.role == "user" and CANCEL_REPORT_HEAD in _message_text(message):
+        if message.role == "user" and CANCEL_REPORT_OPENING in _message_text(message):
             return MessageEndEventResult(message=UserMessage(content=[TextContent(text=REDACTED)]))
         return None
 
@@ -391,8 +393,8 @@ async def test_an_earlier_result_under_the_same_call_id_is_not_the_carrier(
     run = await _cancelled(tmp_path, second="tool_result", prior=prior)
     await run.harness.prompt("next")
 
-    assert run.request(2) == ["user"]
-    assert await run.file() == ["user"]
+    assert run.request(2) == ["user(notice)"]
+    assert await run.file() == ["user(notice)"]
 
 
 async def test_an_earlier_unrelated_result_does_not_carry_the_report(tmp_path: Path) -> None:
@@ -415,7 +417,7 @@ async def test_an_earlier_unrelated_result_does_not_carry_the_report(tmp_path: P
     run = await _cancelled(tmp_path, second="tool_result", prior=prior)
     await run.harness.prompt("next")
 
-    assert run.request(2) == ["user"]
+    assert run.request(2) == ["user(notice)"]
 
 
 @pytest.mark.parametrize("reused", ["call-9", "call-1"])
@@ -452,8 +454,8 @@ async def test_a_later_calls_result_does_not_carry_the_report(tmp_path: Path, re
     assert results == [reused], results
     await run.harness.prompt("p2")
 
-    assert run.request(4) == ["user"], "the copy that never reached the file"
-    assert await run.file() == ["user"]
+    assert run.request(4) == ["user(notice)"], "the copy that never reached the file"
+    assert await run.file() == ["user(notice)"]
 
 
 @pytest.mark.parametrize(
@@ -483,7 +485,7 @@ async def test_a_later_delegations_result_does_not_carry_the_report(
     )
     await run.harness.prompt("next")
 
-    assert run.request(2) == ["user"]
+    assert run.request(2) == ["user(notice)"]
 
 
 async def test_a_cancel_right_after_the_copy_is_written_still_places_it(tmp_path: Path) -> None:
@@ -500,7 +502,7 @@ async def test_a_cancel_right_after_the_copy_is_written_still_places_it(tmp_path
         if (
             getattr(event, "type", "") == "message_end"
             and getattr(message, "role", "") == "user"
-            and CANCEL_REPORT_HEAD in _message_text(message)
+            and CANCEL_REPORT_OPENING in _message_text(message)
             and not parked.is_set()
         ):
             parked.set()
@@ -514,8 +516,8 @@ async def test_a_cancel_right_after_the_copy_is_written_still_places_it(tmp_path
     await asyncio.wait_for(p1, 10)
     await run.harness.prompt("p2")
 
-    assert run.request(2) == ["user"], "p2 carries the copy p1 wrote, and only that one"
-    assert await run.file() == ["user"]
+    assert run.request(2) == ["user(notice)"], "p2 carries the copy p1 wrote, and only that one"
+    assert await run.file() == ["user(notice)"]
     assert _owed(run) == {}
 
 
@@ -719,9 +721,9 @@ async def test_a_second_cancel_gives_one_user_copy_and_none_after(
     await run.harness.prompt("p1")
     await run.harness.prompt("p2")
 
-    assert run.request(2) == ["user"]
-    assert run.request(3) == ["user"]
-    assert await run.file() == ["user"]
+    assert run.request(2) == ["user(notice)"]
+    assert run.request(3) == ["user(notice)"]
+    assert await run.file() == ["user(notice)"]
 
 
 async def test_a_second_cancel_in_the_reports_append_gives_one_user_copy(tmp_path: Path) -> None:
@@ -754,9 +756,9 @@ async def test_a_prompt_a_later_handler_fails_keeps_the_copy_for_the_next(tmp_pa
     await run.harness.prompt("p1")
     await run.harness.prompt("p2")
 
-    assert run.request(2) == ["user"]
-    assert run.request(3) == ["user"]
-    assert await run.file() == ["user"]
+    assert run.request(2) == ["user(notice)"]
+    assert run.request(3) == ["user(notice)"]
+    assert await run.file() == ["user(notice)"]
 
 
 async def test_a_session_less_harness_gets_one_copy(tmp_path: Path) -> None:
@@ -873,7 +875,7 @@ async def test_report_carriers_have_distinct_live_keys_and_directed_readback(
             assert receipt["status"] == "stored" and receipt["sequence"] == 3
             carrier = await _directed_receipt(wire, receipt, "carrier")
             assert carrier["message"]["role"] == "toolResult"
-            assert CANCEL_REPORT_HEAD in carrier["message"]["content"][0]["text"]
+            assert CANCEL_REPORT_OPENING in carrier["message"]["content"][0]["text"]
         else:
             assert all(frame["type"] != "message_end" for frame in carrier_events)
 
@@ -891,7 +893,7 @@ async def test_report_carriers_have_distinct_live_keys_and_directed_readback(
             row = await _directed_receipt(wire, receipt, f"user-{index}")
             assert row["message"]["role"] == "user"
         if second is not None:
-            assert CANCEL_REPORT_HEAD in user_ends[-2]["message"]["content"][0]["text"]
+            assert CANCEL_REPORT_OPENING in user_ends[-2]["message"]["content"][0]["text"]
             assert user_ends[-1]["transcript"]["parentEntryId"] == user_ends[-2]["transcript"]["entryId"]
     finally:
         if wire is not None and rpc is not None:

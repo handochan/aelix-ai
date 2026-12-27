@@ -348,10 +348,10 @@
    "_emit=self._hooks.emit,",
    "_has_handlers=self._hooks.has_handlers,"
   ],
-  "packages/aelix-agent-core/src/aelix_agent_core/harness/hooks.py:1458-1458": [
+  "packages/aelix-agent-core/src/aelix_agent_core/harness/hooks.py:1459-1459": [
    "return await _maybe_await(handler(event, ctx))"
   ],
-  "packages/aelix-agent-core/src/aelix_agent_core/harness/hooks.py:1458-1463": [
+  "packages/aelix-agent-core/src/aelix_agent_core/harness/hooks.py:1459-1464": [
    "return await _maybe_await(handler(event, ctx))",
    "except Exception as exc:",
    "if error_mode == \"throw\":",
@@ -359,7 +359,7 @@
    "_log.debug(\"hook handler raised (continuing): %r\", exc, exc_info=True)",
    "return None"
   ],
-  "packages/aelix-agent-core/src/aelix_agent_core/harness/hooks.py:2603-2610": [
+  "packages/aelix-agent-core/src/aelix_agent_core/harness/hooks.py:2604-2611": [
    "def on( # pyright: ignore[reportInconsistentOverload]",
    "self,",
    "event_type: HookEventName,",
@@ -1073,7 +1073,7 @@
    "(``index.ts:413``) and discards every partial the child streamed before it, so",
    "the user loses the work AND the diagnosis. Aelix keeps both."
   ],
-  "packages/aelix-coding-agent/src/aelix_agents/extension.py:1025-1031": [
+  "packages/aelix-coding-agent/src/aelix_agents/extension.py:1035-1041": [
    "return self.cwd or os.getcwd()",
    "",
    "def _host_posture(self) -> PermissionMode:",
@@ -1082,27 +1082,27 @@
    "# are the safe failure, and they are a visible one: the child says",
    "# so in its own output."
   ],
-  "packages/aelix-coding-agent/src/aelix_agents/extension.py:1631-1634": [
+  "packages/aelix-coding-agent/src/aelix_agents/extension.py:1652-1655": [
    "try:",
    "call = parse_agent_call(event.args, background=background)",
    "except AgentCallError as exc:",
    "return ToolCallResult(block=True, reason=str(exc))"
   ],
-  "packages/aelix-coding-agent/src/aelix_agents/extension.py:1719-1722": [
+  "packages/aelix-coding-agent/src/aelix_agents/extension.py:1740-1743": [
    "# one code path here; ``request_spawn_consent_batch`` delegates a",
    "# one-member tuple to the P2 dialog byte-for-byte.",
    "try:",
    "grant = await self._grant_for("
   ],
-  "packages/aelix-coding-agent/src/aelix_agents/extension.py:1740-1742": [
+  "packages/aelix-coding-agent/src/aelix_agents/extension.py:1761-1763": [
    "# THE WHOLE CALL IS FROZEN HERE, and ``_execute`` reads nothing else.",
    "# ``event.args`` stays the mutable dict the tool will receive.",
    "self._pending[event.tool_call_id] = PendingSpawn("
   ],
-  "packages/aelix-coding-agent/src/aelix_agents/extension.py:1937-1937": [
+  "packages/aelix-coding-agent/src/aelix_agents/extension.py:1958-1958": [
    "parent = self._host_posture()"
   ],
-  "packages/aelix-coding-agent/src/aelix_agents/extension.py:1959-1977": [
+  "packages/aelix-coding-agent/src/aelix_agents/extension.py:1980-1998": [
    "return SpawnGrant(",
    "profile=resolved.name,",
    "source_path=resolved.source_path,",
@@ -1112,7 +1112,7 @@
    "mode=want,",
    "widened=False,"
   ],
-  "packages/aelix-coding-agent/src/aelix_agents/extension.py:2051-2060": [
+  "packages/aelix-coding-agent/src/aelix_agents/extension.py:2072-2081": [
    "self, event: SessionShutdownHookEvent, ctx: ExtensionContext",
    ") -> None:",
    "\"\"\"Kill the children, drop any un-spent grant, clear the statusline.",
@@ -1122,7 +1122,7 @@
    ":attr:`_pending` — grants taken in the hook for a tool call whose",
    "``execute()`` never ran — needs clearing; nothing else survives a spawn,"
   ],
-  "packages/aelix-coding-agent/src/aelix_agents/extension.py:705-705": [
+  "packages/aelix-coding-agent/src/aelix_agents/extension.py:715-715": [
    "aelix.register_tool(self._tool)"
   ],
   "packages/aelix-coding-agent/src/aelix_agents/posture.py:211-216": [

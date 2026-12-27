@@ -43,6 +43,7 @@ from aelix_agents.aggregate import (
     CANCEL_REPORT_FENCE_NOTE,
     CANCEL_REPORT_FENCE_OPEN,
     CANCEL_REPORT_HEAD,
+    CANCEL_REPORT_OPENING,
     MEMBER_HEAD_BYTES,
     MemberOutcome,
     member_output_budget,
@@ -1151,14 +1152,14 @@ async def test_esc_during_a_delegation_makes_its_report_the_calls_result(
     # #610 D4: the single-mode report is the single-mode template, so it names
     # the resume call too.
     assert 'if it should go on, continue it with agent(action="resume", profile="scout", id="' in report
-    reopened = [m for m in await _reopened_messages(path) if CANCEL_REPORT_HEAD in _message_text(m)]
+    reopened = [m for m in await _reopened_messages(path) if CANCEL_REPORT_OPENING in _message_text(m)]
     assert [(m.role, m.tool_call_id, _message_text(m)) for m in reopened] == [
         ("toolResult", "call-1", report)
     ]
 
     await harness.prompt("what happened?")
 
-    carriers = [m for m in seen[1] if CANCEL_REPORT_HEAD in _message_text(m)]
+    carriers = [m for m in seen[1] if CANCEL_REPORT_OPENING in _message_text(m)]
     assert [m.role for m in carriers] == ["toolResult"], "one report, the call's result"
     texts = [_message_text(message) for message in seen[1]]
     assert texts.index(report) < texts.index("what happened?")
@@ -1191,7 +1192,7 @@ async def test_esc_during_a_batch_reports_each_member_that_had_a_child(tmp_path:
 
     await harness.prompt("what happened?")
 
-    carriers = [m for m in seen[1] if CANCEL_REPORT_HEAD in _message_text(m)]
+    carriers = [m for m in seen[1] if CANCEL_REPORT_OPENING in _message_text(m)]
     assert [m.role for m in carriers] == ["toolResult"], "one report, the call's result"
 
 

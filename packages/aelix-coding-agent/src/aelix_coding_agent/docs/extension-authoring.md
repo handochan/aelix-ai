@@ -184,22 +184,22 @@ The handle exposes more than tools and commands. The most useful members:
 | `register_login_provider(provider)` / `unregister_login_provider(id)` | Add / drop a custom `/login` method with your own credential flow (see [extension-providers.md](extension-providers.md#custom-providers-with-their-own-login-method)). |
 | `register_api_adapter(api, stream_fn)` / `unregister_api_adapter(api)` | Register a custom wire-protocol adapter for an endpoint config can't express (see [extension-providers.md](extension-providers.md#when-config-isnt-enough--a-custom-wire-adapter)). |
 | `register_flag(...)` / `get_flag(name)` | Declare a flag / read its value (bool, str, or `None`). A user sets one on the command line — see [Flags](#flags). |
-| `on(...)` | Subscribe to a typed hook event (e.g. the tool-call lifecycle). |
+| `on(...)` | Subscribe to a typed hook event. [What a handler sees of a tool's result](tools.md#what-a-handler-sees-of-a-result). |
 | `get_active_tools()` / `get_system_prompt()` | Inspect the running agent. |
 | `get_thinking_level()` / `set_thinking_level(level)` | Read / set the thinking level. `level` is `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`, as written: anything else, `HIGH` included, raises `AgentHarnessError` in your call and sets nothing (#949). |
 | `set_active_tools(names)` / `get_all_tools()` | Choose which registered tools are on. It can only NARROW what the run allows: a tool `--exclude-tools` removed, one `--no-tools` / `--tools` / `--no-builtin-tools` or an agent profile locks off, or one the user turned off in `defaultTools` (`/tool`) is left off without an error; an unknown name raises. See [tools.md](tools.md). |
 | `append_entry(custom_type, data=None)` | Record a `CustomEntry` in the session file. The model never sees it. Name it with your own `custom_type` (the `aelix.` namespace is for first-party records) and keep `data` to JSON values: lists rather than tuples, string keys, finite floats. See ADR-0242. |
 
-`on(...)` subscribes to the harness hook events (the same lifecycle the core
-`HookBus` drives — `before_agent_start`, the tool-call hooks, context mutations,
+`on(...)` subscribes to the harness hook events (the lifecycle the core
+`HookBus` drives: `before_agent_start`, the tool-call hooks, context mutations
 and so on). Use it to enforce policy, audit tool calls, or mutate context. The
-built-in `PolicyExtension` and `GuardrailExtension` are themselves extensions
-that register `tool_call` handlers this way.
+built-in `PolicyExtension` and `GuardrailExtension` register `tool_call`
+handlers this way.
 
 A hook handler registered through `on(...)` receives a read-only
 `ExtensionContext` (`ctx`) that exposes per-turn fields such as `ctx.cwd` and
-`ctx.model`. Those live on the context passed to your handler — not on the
-`aelix` handle itself.
+`ctx.model`. Those live on the context your handler gets, not on the `aelix`
+handle.
 
 An `input_withdrawn` handler hears that a user's Esc or an RPC `abort` took input the
 model never answered out of context. `event.messages` is what the caller may give back

@@ -666,11 +666,16 @@ def render_batch_result(
     )
 
 
-CANCEL_REPORT_HEAD = (
+CANCEL_REPORT_OPENING = (
     "[aelix system report — not user input] The `agent` call you made was "
     "stopped when the turn was cancelled. The stop was intended: resume or "
-    "repeat that work only if the user asks you to. What it had done:"
+    "repeat that work only if the user asks you to."
 )
+"""What every message about a cancelled ``agent`` call begins with: the report
+(:data:`CANCEL_REPORT_HEAD`) and the notice that stands in for one
+(:data:`CANCEL_REPORT_WITHHELD`, #839)."""
+
+CANCEL_REPORT_HEAD = CANCEL_REPORT_OPENING + " What it had done:"
 """The first line of the report a cancelled ``agent`` call leaves (ADR-0276 D14):
 since #800 the call's own result (ADR-0307 D1).
 
@@ -808,15 +813,50 @@ def render_cancel_report(
     return _fenced_report(body, after="\n".join(notes) or None)
 
 
+CANCEL_REPORT_WITHHELD = (
+    CANCEL_REPORT_OPENING + " An agent did run and left a report, but the report did not "
+    "become the call's result, so its text is left out here and what the agent did is not "
+    "known. The work may be partly done."
+)
+"""The notice a later prompt carries when nothing says what the call's hooks left of
+the report (#839, ADR-0307 D2): that the call was stopped, and no word of its children.
+
+Not under :data:`CANCEL_REPORT_HEAD`: "What it had done: withheld." made a model say
+that the agent had done nothing (ADR-0307's note)."""
+
+
+def refenced_cancel_report(text: str) -> str:
+    """``text``, what a call's hooks left of its report, as a user-role copy carries it (#839).
+
+    A hook may have taken the head or the fence, put text ahead of them or brought back
+    what they neutralised, and the text may hold what a child wrote. So the copy is
+    built again rather than checked: what is left of the report's own frame is taken
+    out, and the rest goes under :data:`CANCEL_REPORT_HEAD` in one fence
+    (:func:`_fenced_report`, which neutralises any head or tag still in it). Nothing
+    left is :data:`CANCEL_REPORT_WITHHELD`.
+    """
+
+    opening = f"{CANCEL_REPORT_HEAD}\n\n{CANCEL_REPORT_FENCE_OPEN}\n"
+    closing = f"\n{CANCEL_REPORT_FENCE_CLOSE}\n{CANCEL_REPORT_FENCE_NOTE}"
+    parts = (CANCEL_REPORT_HEAD, CANCEL_REPORT_FENCE_OPEN, CANCEL_REPORT_FENCE_CLOSE)
+    for part in (opening, closing, *parts, CANCEL_REPORT_FENCE_NOTE):
+        text = text.replace(part, "")
+    text = text.strip()
+    return _fenced_report(text) if text else CANCEL_REPORT_WITHHELD
+
+
 __all__ = [
     "BATCH_OUTPUT_BUDGET_BYTES",
     "CANCEL_REPORT_FENCE_CLOSE",
     "CANCEL_REPORT_FENCE_NOTE",
     "CANCEL_REPORT_FENCE_OPEN",
     "CANCEL_REPORT_HEAD",
+    "CANCEL_REPORT_OPENING",
+    "CANCEL_REPORT_WITHHELD",
     "MemberClass",
     "MemberOutcome",
     "member_output_budget",
+    "refenced_cancel_report",
     "render_batch_result",
     "render_cancel_report",
     "roll_up_usage",

@@ -291,7 +291,7 @@ class SpawnGrant:
 
     STILL ONE PROFILE, ONE MODE, ONE DECISION (S3): this adds a caption to the
     decision, not a second decision. Trailing and defaulted so every existing
-    constructor — ``extension.py:1959-1977``, this module's own ``_grant`` — is
+    constructor — ``extension.py:1980-1998``, this module's own ``_grant`` — is
     unchanged."""
 
     disclosure: str = ""
