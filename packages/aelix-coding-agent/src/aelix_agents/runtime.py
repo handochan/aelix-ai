@@ -2709,7 +2709,7 @@ class _SubagentRuntimeImpl:
                 # resume the recorded tools it lost, not a new narrowing.
                 dropped_tools=plan.dropped_tools,
                 session_recorded=plan.session_path is not None,
-                reason=REASON_CANCELLED,
+                reason=child.abort_reason or REASON_CANCELLED,
             )
             return self._with_run_facts(result, child=child, receipt=receipt, plan=plan)
         except Exception:  # noqa: BLE001 — a report never costs the cancel its exit

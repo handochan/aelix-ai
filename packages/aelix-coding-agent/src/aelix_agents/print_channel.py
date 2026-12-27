@@ -376,7 +376,7 @@ class RunningChild:
     abort_reason: str | None = None
     """Why the parent killed this child, when it was not a plain stop (#123):
     the envelope's reason, set beside :func:`abort_child` by the caller that
-    knows it (``runtime.tighten_all``: "permission floor could not be applied")."""
+    knows it (``runtime.tighten_all``: the floor; ``HostControls``: a host's stop, #855)."""
     wrap_up: Any = None
     """The wrap-up request this row received (#123, ADR-0306 §4):
     :class:`~aelix_agents.command_wire.WrapUp`, with its origin, its text and

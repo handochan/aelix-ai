@@ -47,6 +47,11 @@ CHILD_STOP_ANSWER_BOUND = 10.0
 sees while the stop goes on (contract r5 §3.1, a proposal; ``jobs/service.py``'s
 ``CLEANUP_BOUND``). Not the steer inbox's 5 + 30 s, which a stop does not use."""
 
+REASON_STOPPED_BY_HOST = "stopped by the RPC host (children/stop)"
+"""Why a run whose row a host's ``children/stop`` marked did not finish (#855): the
+envelope's reason, so the ``aelix_child`` end frame, the call's result and a job's
+result and notice say the same."""
+
 SESSION_CHANGED = "the session changed"
 """The refusal of an intervention on controls a later build retired (contract r5 §3.4)."""
 
@@ -155,6 +160,21 @@ class HostControls:
         return {"state": self._hub.state_of(id)}
 
     async def _door(self, runtime: Any, child: RunningChild) -> None:
+        # #855 — the host is the run's reason only when this stop is what marks the
+        # row. Set before the door is asked: a row with no process yet may end in the
+        # step that marks it. A row already being killed keeps the reason it has, and
+        # one the door left unmarked (refused, or it raised) gives the claim back, so
+        # whatever ends it later says so itself.
+        claims = not (child.stopped or child.eager_kill)
+        if claims:
+            child.abort_reason = REASON_STOPPED_BY_HOST
+        try:
+            await self._ask_to_stop(runtime, child)
+        finally:
+            if claims and not child.stopped:
+                child.abort_reason = None
+
+    async def _ask_to_stop(self, runtime: Any, child: RunningChild) -> None:
         job_id = job_id_of(child)
         if job_id is not None and self._stop_job is not None:
             try:
@@ -170,4 +190,4 @@ class HostControls:
             door.exception()
 
 
-__all__ = ["CHILD_STOP_ANSWER_BOUND", "SESSION_CHANGED", "HostControls"]
+__all__ = ["CHILD_STOP_ANSWER_BOUND", "REASON_STOPPED_BY_HOST", "SESSION_CHANGED", "HostControls"]

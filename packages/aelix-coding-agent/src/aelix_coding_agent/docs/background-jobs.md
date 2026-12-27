@@ -278,7 +278,7 @@ is on, `children/notices` when background jobs are on.
 | `children/events {id, afterSeq}` | that agent's kept events after `afterSeq`, all of them without it: `{epoch, events, nextSeq, lowSeq, gap}`. Answered during a turn. |
 | `children/steer {id, text, mode}` | a note, as `/jobs steer`; `mode: "follow_up"` lands it after the agent's current answer. Answers `queued`, `unknown` or `not_sent`; a refusal is an error that names the state. |
 | `children/wrap_up {id}` | asks the agent to finish now, as `/jobs wrap`: it ends "wrapped up at the user's request". |
-| `children/stop {id}` | stops the agent and answers the state it has when the stop returned, or after 10 s; its last `state` event is its end. |
+| `children/stop {id}` | stops the agent and answers the state it has when the stop returned, or after 10 s; its last `state` event is its end. Its `reason` there, the agent's result and its notice say `stopped by the RPC host (children/stop)`, unless something else was already stopping it. |
 | `children/notices` | places the notices that wait for the model, in one notice turn: `{started, placed, placedInTurn, reason, remaining}`. |
 | `children/resume {id, task}` | resumes a stopped agent the model delegated, on its own session, with `task` as its next instruction (#836): `{result}`, as `agents/run` answers. Needs an idle session and holds it while the agent runs; `commands/cancel` stops it. |
 

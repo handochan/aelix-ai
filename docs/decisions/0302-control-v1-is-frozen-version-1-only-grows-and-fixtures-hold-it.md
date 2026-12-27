@@ -11,6 +11,8 @@ Noted 2026-11-19 (#612, ADR-0307, ADR-0308): #612 is the first lane added under 
 "(2026-11-19, #612)".
 Amended 2026-11-20 (#844): ordinary RPC text writes U+FFFD for lone surrogates.
 Amended 2026-11-20 (#856): non-finite `aelix_subagent` `tokens` and `cost` are written as JSON null.
+Noted 2026-12-27 (#855): a new text in `aelix_child`'s `reason` is a compatible correction (the lead's
+call); see the note of that date.
 Date: 2026-11-18
 Issue: #623. Lands in one commit with #624 (ADR-0305). Lead's call: one lane and one PR,
 because #624's done-conditions include #623's contract tests and both change `rpc/control.py`.
@@ -829,3 +831,21 @@ and a whole-frame passthrough at ACP `16d6555b`. In the two-revision usage repla
 tracker reads `null, null` as `0, 0.0` and the unparented notification forwards both
 nulls. The 400-digit sample measures native bytes. Large-integer policy is deferred
 under #856.
+
+## Note (2026-12-27, #855): a new text in `aelix_child`'s `reason` is a compatible correction
+
+The last `state` event of an agent whose row a host's `children/stop` marked carries `reason` "stopped
+by the RPC host (children/stop)"; before, it said "stopped by the session (stop, /new, /resume, /fork or
+quit)" (ADR-0307's note of the same date, with the case in which that names the host for an agent that
+had already exited). `result.reason` in the answers to `agents/run` and `children/resume` changes with
+it (both run: `status` `aborted` and the new text).
+
+**Classification (the lead's call, 2026-12-27): a compatible correction, not a version 1 change**, as
+the note on #797 classified its own. The field is still one line that says why a run that is not `ok`
+did not finish, or null, so neither its type nor what it means changes (D3). It is not an enum:
+`floor_v1.json` lists `end`, `outcome`, `state` and `status` as `aelix_child`'s closed enums and types
+`reason` as `null` or `string`, as `event.aelix_child.json` does. A client that has to branch reads
+`end` and `outcome`, which are what they were (`stopped`, `aborted`). The consumer list
+(`docs/contracts/control-v1.md` §4) records no direct read of `data.reason`. The floor's `data` for
+`agents/run` does not list `result.reason`; the forwarded sample has it, as null. The floor, the
+fixtures and `docs/contracts/control-v1.md` are unchanged, and `tests/rpc/control_v1` passes.

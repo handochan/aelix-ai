@@ -27,6 +27,8 @@ the turn after its veto and before its copy, so a clone taken during a delegatio
 measured. Their fix round 1 gives a fork's queued lines back before its settle and hands its seal
 only to its own teardown, and leaves a gate up that went up after a hold that ends; a later round
 forgets the retired gates once no gate is up.
+Amended 2026-12-27 (#855): a run a host's `children/stop` ended says so, in its end frame and in what
+the model reads (D4); see the note "(2026-12-27, #855)".
 Date: 2026-11-19
 Issue: #800 (a cancelled delegation's report does not reach an ACP client and is gone after a
 reopen), taken into #612's lane by the owner (2026-11-18: "네 진행하세요"; lane b7f landed first).
@@ -691,7 +693,9 @@ ADR-0308's.
   it registered and ran for an ended session.
 - (D4) A host's `children/stop` on a job row ends the job with the job service's generic stop reason,
   "stopped by the session (stop, /new, /resume, /fork or quit)", which does not name the host
-  (seen in the live run, `.omc/probes/612/impl/C/live/README.md`; not changed here).
+  (seen in the live run, `.omc/probes/612/impl/C/live/README.md`; not changed here). *Amended
+  2026-12-27 (#855): the end frame, the job's result and its notice say "stopped by the RPC host
+  (children/stop)", and so does a foreground call's result; see the note of that date.*
 - Follow-ups, drafted in contract r5's Appendix A and not posted: F1 `children/resume` (owner r3 Q1);
   F2 aelix-acp reconciles an empty or partial table with the native (K6); F3 the kernel projects
   `result` onto `ToolExecutionEndHookEvent` (K2); F4 an abort ends a prompt still in its input or
@@ -1251,3 +1255,59 @@ no `input_withdrawn`, and the lines in neither file). The same driver on this ch
 (`.omc/probes/b8-1122/849-854-split/live-854-clone/`, macOS, 2026-11-23): `clone` returned `{"cancelled": false}` in 0.17 s, `input_withdrawn` carrying both
 lines was the first event after it, and the copy, reopened with `--session`, lists `user`, the
 assistant's `agent` call and the `toolResult` that is the report.
+
+## Note (2026-12-27, #855): a run a host's `children/stop` ended names the host
+
+Before (`b0e5f241`, macOS, the rig of `tests/agents_ext/test_agent_background_611.py` with a real
+child): the `aelix_child` end frame of a background agent a host stopped said "stopped by the session
+(stop, /new, /resume, /fork or quit)", and its result and notice "stopped by the user (/jobs)". A
+foreground agent's frame and the `agent` call's result both said the first; an agent Ctrl+B had moved
+read as a background one.
+
+Now all of them say "stopped by the RPC host (children/stop)", and so does `result.reason` in the answer
+to a host's own `agents/run` (run). `HostControls._door` puts that text on the row
+(`RunningChild.abort_reason`, which the envelope already read for the permission floor) before it asks a
+door. `/jobs stop` and the model's `agent(action="stop")` read as before: the frame's generic text, and
+the actor in the result and the notice. The job service still records the host's stop as the user's
+(`reason="user"`); no `StopReason` value is added (the lane's call: the row already carries why its
+parent killed it).
+
+**The host is named when its stop is what marked the row.** The text is put on a row only when the row is
+neither `stopped` nor being killed (`eager_kill`), and is taken off again when the door returned or raised
+without marking the row. So the first to mark it stands:
+
+| What happens | The run's reason |
+| --- | --- |
+| the host stops it twice | the host |
+| `/jobs stop`, or a permission floor that could not be applied, then the host's stop | the first of the two |
+| the host's stop, then an Esc while the child ignores SIGTERM | the host |
+| an Esc whose teardown is still awaiting, then the host's stop | "the turn was cancelled" |
+| a stop the doors refused, then the child's own answer, its own failure, `/jobs stop`, the floor, `/new`, or the turn's cancel | what ended it; none for an `ok` run |
+
+Third row: `_cancelled_envelope` now reads the row's reason before "the turn was cancelled", which also
+names the host in the frame of a job the service had to cancel because its run did not return
+(`JobService._escalate`), and the floor in a run whose floor kill an Esc overtook (by reading).
+
+Known limits.
+
+- A child that has exited by itself keeps its row until its output is drained. A process it left that
+  holds that output keeps the drain open, for `POST_EXIT_DRAIN_SECONDS` (2 s) before it is killed, and a
+  host's stop in that time marks a row nothing had marked: the run says the host stopped it, with its
+  whole answer as the partial result. Run on macOS with a child that answered, left a `sleep` and exited
+  0; `b0e5f241` calls the same run stopped too: by the session in the frame and in a foreground result,
+  by the user (/jobs) in a background agent's result and notice.
+- A job the service had to cancel is reported to the model as "No result was recorded for it.", naming
+  nobody, after a host's stop as after `/jobs stop`.
+
+pi (`origin/main` `295ba95efc`, read): its roam app tells the sender "The user stopped this subagent.",
+naming the actor too.
+
+**How it is held.** `tests/agents_ext/test_host_stop_reason_855.py` (24 cases, real children but for
+two): 7 fail on `b0e5f241`, the rest are guards; without the take-back, 9 cases name the host for a run
+whose row it did not mark. `tests/agents_ext/test_host_stop_rpc_855.py`: a real `--mode rpc` parent with
+a scripted model, `children/stop` during the child's `bash`, then `children/notices`; the end frame and
+the request that carries the notice (POSIX only; fails on `b0e5f241`). **Live** (2026-12-27, macOS,
+`qwen/qwen3.6-35b-a3b` on OpenRouter, `--mode rpc`, one run): `children/stop` on a background agent in
+`sleep 60` gave an end frame with that reason, and the notice `children/notices` placed says "The
+delegated agent did not finish: stopped by the RPC host (children/stop)". Transcripts:
+`.omc/specs/batch-2026-12-27/839-855/live/`.

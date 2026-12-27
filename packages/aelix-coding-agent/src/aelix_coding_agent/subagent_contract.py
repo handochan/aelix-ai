@@ -220,8 +220,9 @@ class SubagentResult:
     """One line saying why a run that was not ``ok`` did not finish (ADR-0276 D10).
 
     Written by ``envelope.build_result`` for a failure or a stop and ``None`` on
-    a success: ``stopped by the session (…)`` for ``stop`` / ``stop_all``, ``the
-    turn was cancelled`` for a cancelled turn, ``the agent's own run was
+    a success: ``stopped by the session (…)`` for ``stop`` / ``stop_all``,
+    ``stopped by the RPC host (children/stop)`` when a host's stop marked the run
+    (#855), ``the turn was cancelled`` for a cancelled turn, ``the agent's own run was
     aborted`` for the child's own abort, the lingering sentence (D4), or the
     first line of :attr:`error` (a traceback's exception line), at most 300
     characters. Child-authored in that last case, so a renderer treats it as it
