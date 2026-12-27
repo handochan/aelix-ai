@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -91,6 +92,18 @@ def _encode_cwd(cwd: str) -> str:
     stripped = re.sub(r"^[/\\]", "", cwd)
     replaced = re.sub(r"[/\\:]", "-", stripped)
     return f"--{replaced}--"
+
+
+def _is_no_regular_file(path: str) -> bool:
+    """Whether ``path`` leads to something on this disk that is not a regular file.
+
+    A named pipe is one, and opening it waits until something writes to it.
+    """
+
+    try:
+        return not stat.S_ISREG(os.stat(path).st_mode)
+    except (OSError, ValueError):
+        return False
 
 
 def _create_session_id() -> str:
@@ -304,6 +317,50 @@ class JsonlSessionRepo:
                     if exc.code != "invalid_session":
                         raise
         # Sort newest-first by created_at (Pi parity).
+        sessions.sort(key=lambda m: m.created_at, reverse=True)
+        return sessions
+
+    async def list_readable(
+        self, unreadable: list[str] | None = None
+    ) -> list[JsonlSessionMetadata]:
+        """Every session of every folder that can be read; the paths that cannot
+        are added to ``unreadable``.
+
+        :meth:`list` without a ``cwd`` raises on the first folder or file it cannot
+        read. Whoever looks for one session by its id must not fail on another
+        project's (ADR-0330 D2): no permission, a dangling link, a header that is
+        not UTF-8, a named pipe, a file gone since its folder was listed. A file that
+        can be read and is no session is not one of them. A folder whose names can be
+        listed but whose files cannot be looked at (mode 0400) reads as an empty one
+        (``LocalFileSystem.list_dir``), and is not counted.
+        """
+
+        sessions: list[JsonlSessionMetadata] = []
+        unreadable = unreadable if unreadable is not None else []
+        try:
+            dirs = await self._list_session_dirs()
+        except SessionError:
+            unreadable.append(await self._get_sessions_root())
+            return sessions
+        for directory in dirs:
+            try:
+                children = await self._fs.list_dir(directory)
+            except OSError:
+                unreadable.append(directory)
+                continue
+            for child in children:
+                if child.kind == "directory" or not child.name.endswith(".jsonl"):
+                    continue
+                if _is_no_regular_file(child.path):
+                    unreadable.append(child.path)
+                    continue
+                try:
+                    sessions.append(await load_jsonl_session_metadata(self._fs, child.path))
+                except UnicodeDecodeError:
+                    unreadable.append(child.path)
+                except SessionError as exc:
+                    if exc.code != "invalid_session":
+                        unreadable.append(child.path)
         sessions.sort(key=lambda m: m.created_at, reverse=True)
         return sessions
 
