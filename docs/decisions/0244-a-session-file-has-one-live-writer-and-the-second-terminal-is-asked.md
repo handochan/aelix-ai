@@ -1,6 +1,6 @@
 # 0244. A session file has one live writer, and the second terminal is asked
 
-Status: Accepted (2026-09-20)
+Status: Accepted (2026-09-20). Amended 2026-12-27 (#962): in the archive and the trash of ADR-0329, and only there, aelix unlinks a lock file no session is beside, with its lock held (ADR-0330 D3, which measures filelock 3.12.0 to 4.7.0).
 Date: 2026-09-20
 Supersedes/relates: ADR-0242 (the JSONL write discipline — its §4
 "No rewrite-on-open" keeps its decision and gets a dated **amendment**, because

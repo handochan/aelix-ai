@@ -13,13 +13,17 @@ wrap in ``--...--``.
 from __future__ import annotations
 
 import json
+import ntpath
 import os
+import posixpath
 import re
 import stat
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from aelix_agent_core.session.entries import SessionTreeEntry
 from aelix_agent_core.session.fs import FileSystem, LocalFileSystem
@@ -92,6 +96,112 @@ def _encode_cwd(cwd: str) -> str:
     stripped = re.sub(r"^[/\\]", "", cwd)
     replaced = re.sub(r"[/\\:]", "-", stripped)
     return f"--{replaced}--"
+
+
+# === Whose session is it (#957, ADR-0330) =====================================
+# ``/a/b-c`` and ``/a-b/c`` both encode to ``--a-b-c--``. The encoding stays, since
+# another one would strand every saved session, and the header's ``cwd`` tells the
+# two projects apart.
+
+
+def is_neighbour_session(session_cwd: str | None, cwd: str, folder: str | Path) -> bool:
+    """Whether a session in ``folder``, ``cwd``'s session folder, is another directory's.
+
+    True only when the header names a DIFFERENT directory that is saved in the
+    SAME folder. A session whose header names no directory, or one saved in some
+    other folder (its folder was moved, renamed or copied here by hand), is not a
+    neighbour's: it stays listed, as before #957, because losing sight of one's
+    own session is worse than seeing somebody else's.
+
+    pi compares the header's cwd too (``filterCwd``, ``session-manager.ts``), but
+    only in a session directory the user configured, not in the shared default.
+    """
+
+    if not session_cwd or session_cwd == cwd:
+        return False
+    theirs, mine = _encode_cwd(session_cwd), _encode_cwd(cwd)
+    if theirs != mine and not _is_one_folder(theirs, mine, Path(folder).parent):
+        return False
+    return not _is_one_directory(session_cwd, cwd)
+
+
+def _is_one_folder(theirs: str, mine: str, parent: Path) -> bool:
+    """Whether two folder names that differ in letter case only are one folder on this disk.
+
+    ``C:\\A\\b-c`` and ``c:\\a-b\\c`` differ in case too, and NTFS and the default
+    APFS keep one folder for both names. Asked only for names that differ in
+    nothing else, so a folder linked to another by hand keeps its sessions.
+    """
+
+    if _fold(theirs) != _fold(mine):
+        return False
+    try:
+        return os.path.samefile(parent / theirs, parent / mine)
+    except (OSError, ValueError):
+        return False
+
+
+def _is_one_directory(a: str, b: str) -> bool:
+    """Whether two spellings name one directory: the disk's answer, else the spelling's.
+
+    The spelling decides when either is gone. A Windows path (a drive or a
+    ``\\\\server\\share``) reads ``/`` as ``\\``; on POSIX ``\\`` is a character of a
+    name, so there ``/a\\b`` is not ``/a/b``.
+    """
+
+    try:
+        return os.path.samefile(a, b)
+    except (OSError, ValueError):
+        return _directory_key(a) == _directory_key(b)
+
+
+def _directory_key(path: str) -> str:
+    flavour = ntpath if ntpath.splitdrive(path)[0] else posixpath
+    return _fold(flavour.normpath(path))
+
+
+def _fold(text: str) -> str:
+    return unicodedata.normalize("NFC", text).casefold()
+
+
+def _read_header(path: str | Path) -> dict[str, Any] | None:
+    """The JSON object on ``path``'s whole first line, up to :data:`_HEADER_LINE_MAX_BYTES`.
+
+    :data:`None` when that line is not one. A file that cannot be read raises
+    ``OSError``, and so does a longer line: :meth:`JsonlSessionRepo.list` reads all
+    of it, so it can be a header, and what it names is not known here.
+    """
+
+    with open(path, "rb") as f:
+        buf = f.readline(_HEADER_LINE_MAX_BYTES)
+    if len(buf) >= _HEADER_LINE_MAX_BYTES and not buf.endswith(b"\n"):
+        raise OSError(f"it is longer than {_HEADER_LINE_MAX_BYTES // 1024} KiB")
+    try:
+        header = json.loads(buf.decode("utf-8", errors="replace"))
+    except (ValueError, RecursionError):
+        return None
+    return header if isinstance(header, dict) else None
+
+
+def session_file_cwd(path: str | Path) -> str | None:
+    """The working directory ``path``'s header names, or :data:`None` when it names none.
+
+    A first line that cannot be read, or not whole (:func:`_read_header`), raises
+    ``OSError``: a caller about to delete the file has to know that nobody could say
+    whose it is.
+    """
+
+    cwd = (_read_header(path) or {}).get("cwd")
+    return cwd if isinstance(cwd, str) and cwd else None
+
+
+def _is_neighbour_file(path: str, cwd: str) -> bool:
+    """:func:`is_neighbour_session` of the file at ``path``; False when it cannot be read."""
+
+    try:
+        return is_neighbour_session(session_file_cwd(path), cwd, Path(path).parent)
+    except OSError:
+        return False
 
 
 def _is_no_regular_file(path: str) -> bool:
@@ -279,7 +389,12 @@ class JsonlSessionRepo:
     async def list(
         self, options: JsonlSessionListOptions | None = None
     ) -> list[JsonlSessionMetadata]:
-        """Pi `list` (``jsonl-repo.ts:102-124``)."""
+        """Pi `list` (``jsonl-repo.ts:102-124``).
+
+        With a ``cwd``, that directory's sessions: one of another directory that
+        shares its folder is left out (:func:`is_neighbour_session`, #957).
+        Without one, every session of every folder.
+        """
 
         opts = options or JsonlSessionListOptions()
         if opts.cwd is not None:
@@ -310,9 +425,9 @@ class JsonlSessionRepo:
                 if child.kind == "directory" or not child.name.endswith(".jsonl"):
                     continue
                 try:
-                    sessions.append(
-                        await load_jsonl_session_metadata(self._fs, child.path)
-                    )
+                    meta = await load_jsonl_session_metadata(self._fs, child.path)
+                    if opts.cwd is None or not is_neighbour_session(meta.cwd, opts.cwd, directory):
+                        sessions.append(meta)
                 except SessionError as exc:
                     if exc.code != "invalid_session":
                         raise
@@ -397,6 +512,10 @@ class JsonlSessionRepo:
         conversation, so files older than the one returned are not scanned
         (the sniff above still reads the start of every candidate's header).
 
+        #957: so is one of another directory that shares ``cwd``'s folder
+        (:func:`is_neighbour_session`), asked first, from its header line, so a
+        neighbour's newer conversations are not read.
+
         Returns
         -------
         JsonlSessionMetadata | None
@@ -450,6 +569,8 @@ class JsonlSessionRepo:
         # #297 the sniff stopped at 512 bytes and the loader did not,
         # so the two disagreed on any header longer than that.
         for _, candidate_path in candidates:
+            if _is_neighbour_file(candidate_path, cwd):
+                continue
             if not self._has_conversation(Path(candidate_path)):
                 continue
             try:
@@ -492,20 +613,10 @@ class JsonlSessionRepo:
         """
 
         try:
-            with open(path, "rb") as f:
-                buf = f.readline(_HEADER_LINE_MAX_BYTES)
-            if len(buf) >= _HEADER_LINE_MAX_BYTES and not buf.endswith(b"\n"):
-                # The first line ran past the cap: not a session header.
-                return False
-            decoded = buf.decode("utf-8", errors="replace")
-            first_line = decoded.split("\n", 1)[0]
-            if not first_line:
-                return False
-            header = json.loads(first_line)
-            if not isinstance(header, dict):
-                return False
+            header = _read_header(path)
             return (
-                header.get("type") == "session"
+                header is not None
+                and header.get("type") == "session"
                 and isinstance(header.get("id"), str)
                 and bool(header["id"])
             )
@@ -760,4 +871,6 @@ __all__ = [
     "JsonlSessionCreateOptions",
     "JsonlSessionListOptions",
     "JsonlSessionRepo",
+    "is_neighbour_session",
+    "session_file_cwd",
 ]

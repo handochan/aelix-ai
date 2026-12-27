@@ -28,8 +28,8 @@ fail there and nowhere else. ``<session>.jsonl.lock`` does not end in
 place after release. Unlinking a locked file on Unix splits waiters across
 inodes and breaks mutual exclusion for processes that coordinate via the same
 path." Only ``_windows.py`` unlinks. So a session directory accumulates one
-empty ``*.jsonl.lock`` per session on macOS/Linux. That is upstream's
-deliberate choice, it is the correct one, and we do not "clean up" after it.
+empty ``*.jsonl.lock`` per session on macOS/Linux. That is upstream's choice, the
+correct one, and nothing cleans up after it there (the archive and trash: ADR-0330).
 
 **We do not pass ``fallback_to_soft=``.** filelock degrades a native lock to a
 stale-able ``SoftFileLock`` when the filesystem answers ``ENOSYS`` (NFS without

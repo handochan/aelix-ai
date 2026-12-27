@@ -1,6 +1,6 @@
 # 0329. Saved sessions can be archived, moved to a trash and restored, and only `empty-trash` deletes
 
-Status: Accepted (2026-12-16, #952)
+Status: Accepted (2026-12-16, #952). Amended 2026-12-27 (#956, #957, #962): one directory's sessions only, one id rule, and when a lock file left with no session in the archive or the trash is removed (the note before *Measured*; ADR-0330).
 Date: 2026-12-16
 Issue: [#952](https://github.com/handochan/aelix-ai/issues/952)
 Relates: ADR-0328 (the same pickers and their list cache), ADR-0244 (the session
@@ -270,6 +270,27 @@ maintainer's to decide; this ADR adds none, and `prune` is the manual form of it
   folder (the repository's encoding, before this change), so `list`, `prune` and
   `empty-trash` act on both projects' sessions; `aelix -r <id>` takes the first
   prefix match over an exact id (the startup resolver, before this change).
+
+## Note (2026-12-27, #956, #957, #962): three of the known limits are gone
+
+[ADR-0330](0330-a-directory-has-only-its-own-sessions-in-a-shared-folder-and-an-id-names-one-session-or-is-refused.md)
+changes what this ADR recorded as limits:
+
+- Every command here acts on the sessions of the directory it runs in, not on those of
+  another directory whose folder has the same name (`/a/b-c` and `/a-b/c`). `list` and
+  `empty-trash` say how many they left out. `prune` and `empty-trash` ask whose a session
+  is again just before they move or delete it (#957).
+- `aelix -r <id>`, `--session <id>` and `--fork <id>` resolve an id with the function
+  `aelix sessions` uses: the exact one first, and several matches refused (#956).
+- D2's "The `<file>.lock` sidecars stay where they are" holds for the sessions' own folder.
+  In the archive and the trash a refused move and a move out remove the sidecar of a
+  session that is not there, with its lock held, and `empty-trash` removes those left over
+  (#962). It needs filelock 3.30.0 or later; ADR-0330 D3 has the measurement, and why
+  "Moving the lock sidecar" stays rejected. `empty_trash` had unlinked a deleted session's
+  sidecar after releasing its lock, which let two processes hold one lock.
+- D6's `empty_trash` is still the only function that deletes a session. Two more in
+  `session_archive.py` call a delete, for such a sidecar and for a folder with nothing but
+  its list cache (`test_only_empty_trash_deletes`).
 
 ## Measured
 
