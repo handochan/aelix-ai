@@ -2697,7 +2697,7 @@
    "``SubagentResult``, not ``ToolResult`` — could never show what the cap",
    "removed. It is live-only: ``ToolResult.details`` is never persisted (#168),"
   ],
-  "packages/aelix-coding-agent/src/aelix_coding_agent/subagent_contract.py:300-328": [
+  "packages/aelix-coding-agent/src/aelix_coding_agent/subagent_contract.py:301-329": [
    "@dataclass(frozen=True)",
    "class SubagentProgress:",
    "id: str",

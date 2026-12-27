@@ -37,6 +37,7 @@ session carries one `Session:` line, so D18's "every success byte for byte"
 holds only for one without — see the dated notes under D11, D14 and D18.**
 **Amended 2026-11-04 (ADR-0290, #673): a cancelled `agent` call now has a result,
 see the dated note under D14.**
+**Amended 2026-12-27 (#855): D10 gains the reason of a run an RPC host stopped.**
 
 ## Context
 
@@ -396,6 +397,7 @@ Only for a run that is not `ok`, one line:
 | Case | `reason` |
 |---|---|
 | `aborted`, proposed by the caller (`row.stopped`: `stop`, `stop_all`) | `stopped by the session (stop, /new, /resume, /fork or quit)` |
+| the same, when a host's `children/stop` is what marked the row (2026-12-27, #855) | `stopped by the RPC host (children/stop)` — the row's `abort_reason`, as the permission floor's (ADR-0306 §6.4), and read before the next row's text (ADR-0307's note of that date) |
 | `aborted`, a cancelled turn (D14) | `the turn was cancelled` — passed in by `_run` through `build_result(reason=…)` |
 | `aborted`, from the child's own stop reason | `the agent's own run was aborted` |
 | lingering failure (D4) | `the agent closed its output but did not exit within 30 s` — moved from `error`, which now holds the run's own diagnosis |

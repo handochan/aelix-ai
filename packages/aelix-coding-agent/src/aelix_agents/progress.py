@@ -39,7 +39,7 @@ never gets adopted is not an error — it correctly falls back to its own
 per-child row, which is what a concurrent ``/agents run`` child is.
 
 THE EVENT-BUS HALF IS UNCHANGED BY GROUPING. ``SubagentProgress``
-(``subagent_contract.py:300-328``) gains no ``batch_id`` field in P3 (§3.6:
+(``subagent_contract.py:301-329``) gains no ``batch_id`` field in P3 (§3.6:
 the product-core delta is zero), so a subscriber sees N interleaved starts with
 no grouping. That residual is named in ADR-0199; it is not something this file
 papers over with an ``aelix_agents``-private channel.

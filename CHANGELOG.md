@@ -53,6 +53,21 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
   stay, because removing one there let two processes hold one session (measured).
   `empty-trash` itself had removed a deleted session's lock file after letting go of it,
   which let two hold it with every version measured.
+- **An agent an RPC host stops with `children/stop` says the host stopped it (#855,
+  ADR-0307).** In 0.1.3 the `aelix_child` end frame of a background agent said
+  "stopped by the session (stop, /new, /resume, /fork or quit)" and the result the
+  model reads said "stopped by the user (/jobs)". Now the frame's `reason`, the
+  result and the notice say `stopped by the RPC host (children/stop)`; so do a
+  foreground agent's frame and the `agent` call's result, those of an agent
+  Ctrl+B moved to the background (`tests/agents_ext/test_host_stop_reason_855.py`,
+  and through a real `--mode rpc` parent), and `result.reason` in the answer to
+  `agents/run`. `/jobs stop` and the model's own stop read as before. The host is named
+  when its stop is what marked the agent as stopped: not when something else was already
+  stopping it, nor after a refused stop. An agent that had exited by itself while a
+  process it left still held its output (aelix gives that process 2 seconds) can still
+  be stopped, and then names the host; 0.1.3 named the session there, or the user in a
+  background agent's result. The frame's fields and its `end` and `outcome` are
+  unchanged; `reason` is free text, not an enum (ADR-0302's note of 2026-12-27).
 
 ## [0.1.3] - 2026-12-16
 
