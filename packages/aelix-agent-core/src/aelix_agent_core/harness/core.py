@@ -1716,7 +1716,7 @@ class AgentHarness:
             # convert a handler exception into a raised ``AgentHarnessError``
             # (``_emit_queue_update`` and ``_emit_before_agent_start``, each
             # method's ``except``), while a handler's ``error_mode`` defaults to ``"throw"``
-            # (``hooks.py:2603-2610``). Either raise unwound the frame and the
+            # (``hooks.py:2604-2611``). Either raise unwound the frame and the
             # user's queued text existed on no queue, in no turn and in no
             # exception. The guard covers the region, not those two calls by name,
             # so an await added to this gap later is covered too.
@@ -7049,6 +7049,7 @@ def _to_hook_event(event: AgentEvent) -> HookEvent:
                 tool_call_id=event.tool_call_id,
                 tool_name=event.tool_name,
                 is_error=event.is_error,
+                result=event.result,
             )
         case "auto_retry_start" | "auto_retry_end":
             # Sprint 6h₂₀ (ADR-0128) — UI-only events skipped at the caller

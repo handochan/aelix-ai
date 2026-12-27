@@ -53,7 +53,7 @@ from aelix_agent_core.session import (
     SessionWriterLock,
 )
 from aelix_agents import runtime as agents_runtime
-from aelix_agents.aggregate import CANCEL_REPORT_HEAD
+from aelix_agents.aggregate import CANCEL_REPORT_HEAD, CANCEL_REPORT_OPENING
 from aelix_agents.stream import reduce_event
 from aelix_ai.messages import AssistantMessage, TextContent, UserMessage
 from aelix_ai.streaming import AssistantEndEvent, AssistantStartEvent, Model
@@ -190,7 +190,7 @@ async def test_esc_then_new_gives_no_report_back_as_input(
             if getattr(e, "type", "") == "input_withdrawn"
             for m in e.messages
         ]
-        assert [t for t in withdrawn if CANCEL_REPORT_HEAD in t] == []
+        assert [t for t in withdrawn if CANCEL_REPORT_OPENING in t] == []
     finally:
         await _finish(prompt)
         await host.dispose()

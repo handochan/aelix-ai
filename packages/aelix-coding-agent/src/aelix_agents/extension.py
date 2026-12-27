@@ -74,7 +74,12 @@ from aelix_coding_agent.subagent_contract import (
     subagent_depth,
 )
 
-from aelix_agents.aggregate import render_batch_result, render_cancel_report
+from aelix_agents.aggregate import (
+    CANCEL_REPORT_WITHHELD,
+    refenced_cancel_report,
+    render_batch_result,
+    render_cancel_report,
+)
 from aelix_agents.batch import run_batch
 from aelix_agents.child_events import ChildEventHub
 from aelix_agents.child_session import RESUME_PROFILE_CHANGED, resume_refusal_text
@@ -364,13 +369,18 @@ class OwedReport:
     session: Any
     """The session the call ran in (``_host_session()`` when it began)."""
     text: str
-    """The report as rendered: the call's result, and the copy a later prompt injects."""
+    """The report as rendered: the call's result before its hooks ran. A copy carries it
+    only when they left it as it is (#839, :func:`_copy_text`)."""
     origin: str | None = None
     """The session's leaf when the call began; its result is the first one for
     ``call_id`` after it (Codex review C-7: an earlier result under a reused id is
     not this call's). ``None`` when it could not be read: the whole branch."""
     copies: list[_Copy] = field(default_factory=list)
     """The copies this record has injected as user messages, in order."""
+    left: str | None = None
+    """The call's result as its ``tool_result`` and ``message_end`` hooks left it (#839),
+    read at its own run's ``agent_end`` (:func:`_result_left`); ``None`` when that showed
+    none. What a copy is made of (:func:`_copy_text`)."""
 
 
 @dataclass
@@ -1476,13 +1486,13 @@ class AgentsExtension:
         3. a copy this record injected is on the branch, by its entry
            (:class:`_Copy`), whatever a ``message_end`` hook made of its text:
            placed, retired;
-        4. otherwise the report goes out as a user message ahead of the
-           prompt, as the queue sent it, and the record STAYS: a later
+        4. otherwise a copy goes out as a user message ahead of the prompt —
+           what the call's hooks left of the report, or a notice when that is
+           not known (:func:`_copy_text`, #839) — and the record STAYS: a later
            ``before_agent_start`` handler that raises, a copy whose append
            fails, or an Esc that withdraws it leaves it for the next check.
 
-        Only 1–3 retire a record. The copy is the report as rendered (ADR-0307
-        K2): a hook's rewrite of the call's result is not applied to it.
+        Only 1–3 retire a record.
         Returns at once when nothing is owed, so the session read is paid only
         by a turn that follows a cancelled delegation. A branch that cannot be
         read FAILS this prompt (Codex review C-8): the request would be built
@@ -1508,7 +1518,11 @@ class AgentsExtension:
             if _placed(branch, record):
                 self._owed.pop(call_id, None)
                 continue
-            message = _report_message(record.text)
+            if record.left is None:
+                # Its own run's end showed no result, and a later run's may show another
+                # call's under the same id: from here on it is not known (#839).
+                record.left = CUT_TEXT
+            message = _report_message(_copy_text(record.left, record.text))
             record.copies.append(_Copy(message))
             out.append(message)
         return out
@@ -1555,7 +1569,7 @@ class AgentsExtension:
         if after is not None:
             copy.entry = after
 
-    async def _on_agent_end(self, _event: Any, ctx: ExtensionContext) -> None:
+    async def _on_agent_end(self, event: Any, ctx: ExtensionContext) -> None:
         """Say when a cancelled call's report did not land as its result (#800, ADR-0307 D2).
 
         At the end of every run that leaves a record: the copy a prompt carried
@@ -1566,8 +1580,15 @@ class AgentsExtension:
         with no UI): it reaches the model at the next prompt in this process, and
         a reopen before that has none. Nothing is retired here; the next check
         does that. A branch that cannot be read is left to the next check.
+
+        First, before any ``await``, a record of this run's call reads what the hooks
+        left of its result (#839). The event carries the live messages, which take the
+        hooked message before its append, so a result that reached no file is there too.
         """
 
+        for record in self._owed.values():
+            if record.left is None:
+                record.left = _result_left(event.messages, record.call_id)
         if self._capturing is not None:
             await self._settle_capture()
         if not self._owed:
@@ -1586,9 +1607,9 @@ class AgentsExtension:
             if not _placed(branch, record):
                 _tell(  # not a WARNING, which paints over a live TUI (verify round 2 F3)
                     f"aelix: the report of the cancelled delegation {record.call_id} did not "
-                    "land as its call's result in the session file (ADR-0307 K1); it goes to "
-                    "the model at the next prompt in this process as a user message, and a "
-                    "reopen before that has no report",
+                    "land as its call's result in the session file (ADR-0307 K1); what its hooks "
+                    "left of it, or a notice of the cancel, goes to the model at the next prompt "
+                    "in this process as a user message, and a reopen before that has no report",
                     ctx,
                 )
 
@@ -2012,7 +2033,7 @@ class AgentsExtension:
         row, asked from the door that takes the decision — this hook holds the
         ``resolved`` profile and the live parent model, and the runtime it would
         otherwise borrow the method from may legitimately be ``None`` here (the
-        seam is released on teardown, ``extension.py:2051-2060``).
+        seam is released on teardown, ``extension.py:2072-2081``).
 
         Swallows everything: a dialog that cannot name the model must still be a
         dialog. The row is simply omitted, exactly as it is for a child that will
@@ -3082,6 +3103,45 @@ def _report_message(text: str) -> UserMessage:
     """The user-role message a report copy is: the one ``send_message`` queued before #800."""
 
     return UserMessage(content=[TextContent(text=text)])
+
+
+def _result_left(messages: Any, call_id: str) -> str | None:
+    """The text of ``call_id``'s result in ``messages``, as its hooks left it (#839).
+
+    Read from the end back to the answer that made the call, so a result of an earlier
+    answer under a reused id is not this call's, and neither is another tool's under the
+    same id in that answer. The loop puts the tool's name on every result; one without it is
+    what a ``message_end`` hook's replacement left out, and is read. ``None`` when the
+    result is not there: a cancel landed in its ``message_end`` hooks, before it was
+    committed.
+    """
+
+    for message in reversed(messages):
+        role = getattr(message, "role", None)
+        if (
+            role == "toolResult"
+            and message.tool_call_id == call_id
+            and message.tool_name in ("", AGENT_TOOL_NAME)
+        ):
+            return _message_text(message)
+        if role == "assistant" and any(
+            getattr(block, "tool_call_id", None) == call_id for block in message.content
+        ):
+            return None
+    return None
+
+
+def _copy_text(left: str, rendered: str) -> str:
+    """What a copy of a report says (#839, ADR-0307 D2): never more than the call's hooks left.
+
+    The report as ``rendered`` when they left it as it is, and otherwise what they left,
+    fenced again (:func:`~aelix_agents.aggregate.refenced_cancel_report`). When that is
+    the loop's own cut text, or was not seen, the notice, with none of the text.
+    """
+
+    if left == rendered:
+        return rendered
+    return CANCEL_REPORT_WITHHELD if left == CUT_TEXT else refenced_cancel_report(left)
 
 
 def _message_text(message: Any) -> str:

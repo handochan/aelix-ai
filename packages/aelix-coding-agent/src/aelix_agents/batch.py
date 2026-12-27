@@ -517,8 +517,8 @@ def _live_floor(batch: _Batch) -> PermissionMode | None:
     """The §3.9 floor: ``None`` unless the PARENT TIGHTENED since the batch began.
 
     The problem this closes. ``_host_posture()`` is a live getter
-    (``extension.py:1025-1031``) but it is read exactly ONCE per call, inside
-    ``_grant_for`` (``extension.py:1937``), and baked into ``grant.mode``, which
+    (``extension.py:1035-1041``) but it is read exactly ONCE per call, inside
+    ``_grant_for`` (``extension.py:1958``), and baked into ``grant.mode``, which
     becomes every member's ``SpawnPlan.permission_mode``
     (``runtime.py:2337``). Meanwhile shift+tab stays live during a running
     turn — its binding is gated only on ``Condition(lambda:

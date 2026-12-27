@@ -1,6 +1,7 @@
 # 0309. A stored message has one session-scoped identity across RPC replay and live output
 
-Status: Accepted
+Status: Accepted. Amended 2026-12-27 (#839): what the separate copy of a cancelled delegation's report
+says after a redaction (ADR-0307 D2).
 Date: 2026-11-20
 Issue: #655 (Studio G05, native request R9)
 
@@ -118,11 +119,12 @@ A #800 report can be the cancelled `agent` call's tool result or a separately
 admitted user message on the next prompt. The first takes the parent's
 result stream and the parent session's ordinal. The second gets a separate
 user stream ahead of drained and submitted input. A recognized committed
-carrier or admitted copy suppresses reinjection. Redaction of the tool
-carrier alone can leave the separately rendered owed copy when recognition
-fails. A hook can replace the copy on its own lifecycle (ADR-0307 D1–D2,
-`test_report_carriers_have_distinct_live_keys_and_directed_readback`; see #839
-for the separate redaction follow-up).
+carrier or admitted copy suppresses reinjection. When recognition fails, the
+owed copy says what the call's hooks left of the report, or that it was withheld
+(#839, ADR-0307's note of 2026-12-27; until then it was the report as rendered,
+whatever a hook had removed). A hook can replace the copy on its own lifecycle
+(ADR-0307 D1–D2,
+`test_report_carriers_have_distinct_live_keys_and_directed_readback`).
 
 Lifecycle admission fences reads before the seal, while output stays
 attached through outgoing disposal on a capable binding. A half-closed

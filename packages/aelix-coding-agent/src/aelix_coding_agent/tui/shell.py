@@ -3175,7 +3175,7 @@ async def run_tui(
         ``/model`` prints that as ``✖ model switch failed``.
 
         The registration's ``error_mode="continue"`` is the load-bearing half —
-        ``_safe_invoke`` (``hooks.py:1458-1463``) logs and swallows exactly
+        ``_safe_invoke`` (``hooks.py:1459-1464``) logs and swallows exactly
         ``Exception`` under it. The ``contextlib.suppress(Exception)`` below is
         redundant on purpose, not a second class of failure: it catches the same
         class, and it is here so the guarantee survives a future registration
@@ -3614,7 +3614,7 @@ async def run_tui(
         # remains useful after releasing the direct live usage figure.
         #
         # TWO parameters, not one. ``hooks.on`` is the EXTENSION-facing seam and
-        # its bus invokes ``handler(event, ctx)`` (``hooks.py:1458``; the
+        # its bus invokes ``handler(event, ctx)`` (``hooks.py:1459``; the
         # ``SettledHandler`` alias types both positions). The ``subscribe`` seam
         # the rest of this module uses passes the event ALONE, and a handler
         # written to THAT shape raises ``TypeError: takes 1 positional argument

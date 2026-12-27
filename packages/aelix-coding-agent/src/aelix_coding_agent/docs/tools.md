@@ -58,9 +58,14 @@ For `agent` that result is the report of each agent it ran: what it wrote, its t
 files it changed and its session, so you can ask the model to go on. It is in the session file,
 so a session you reopen and an RPC host's `get_messages` have it too (#800, ADR-0307). If that
 result is not written — an extension's `tool_result` hook raises, a second Esc lands while it is
-being written, or the write to the session file fails — the model gets the
-report with your next prompt instead, and only in that run of aelix; without the TUI, aelix says
-so in one line on stderr when the turn ends. An RPC `new_session` or
+being written, or the write to the session file fails — the model gets a copy with your next prompt
+instead, and only in that run of aelix; without the TUI, aelix says so in one line on stderr when the
+turn ends. The copy is what `tool_result` and `message_end` handlers left of the report, never more: if
+a `tool_result` handler raised, or a second Esc landed in either kind, it says only that an agent ran
+and was stopped, and after a second Esc while the turn was ending it can (#839). A raise that is
+swallowed takes nothing out: a
+`message_end` handler's always is, and a `tool_result` handler's is with `error_mode="continue"`, and the
+report then stays whole, in the result and in a copy. An RPC `new_session` or
 `switch_session` during a turn, and an RPC host closing aelix's input, stop the turn first and wait
 up to 10 seconds for it to end, so what ran is saved in the session it ran in. In the TUI, `/quit`
 during an answer stops it the way Esc does, stops it again every 2 seconds up to four times while
@@ -101,6 +106,21 @@ stops waiting for it.
 
 On a signal the process aborts, waits 2 seconds and aborts again, so async cleanup in your
 `finally` gets those 2 seconds.
+
+### What a handler sees of a result
+
+An extension's handlers on a call's result run in this order:
+
+| Handler | What it gets | What it can do |
+| --- | --- | --- |
+| `tool_result` | the tool's own output | return a `ToolResultPatch`; the next handler gets the patched result |
+| `tool_execution_end` | `event.result`, the `ToolResult` the `tool_result` handlers left (#839) | observe: what it returns is ignored |
+| `message_end` | the result message | return a replacement message, which is what is stored and what the model reads |
+
+So a `tool_execution_end` handler sees a redaction made in `tool_result` and not one made in
+`message_end`. A call that was blocked, or whose tool does not exist, has the refusal as its result,
+and no `tool_result` handler ran on it. `event.result` is not a copy: aelix builds the message it stores
+from it next, so a change you make to it reaches the session and the model. Read it, and do not change it.
 
 ## The tool flags are locks
 

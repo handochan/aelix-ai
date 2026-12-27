@@ -20,6 +20,14 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
 
 ## [Unreleased]
 
+### Added
+
+- **A `tool_execution_end` handler gets the call's result as `event.result` (#839,
+  ADR-0307).** It is the `ToolResult` after the `tool_result` handlers and before the
+  `message_end` ones; a blocked call and an unknown tool have their refusal in it. The
+  field is optional and last, so existing handlers are unchanged, and pi's event has it
+  too (`tests/harness/test_tool_end_hook_result_839.py`).
+
 ### Fixed
 
 - **A directory sees, continues and deletes only its own sessions (#957, ADR-0330).** A
@@ -68,6 +76,23 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
   be stopped, and then names the host; 0.1.3 named the session there, or the user in a
   background agent's result. The frame's fields and its `end` and `outcome` are
   unchanged; `reason` is free text, not an enum (ADR-0302's note of 2026-12-27).
+- **The copy of a stopped agent's report that the next prompt carries no longer has text
+  an extension's hook removed (#839, ADR-0307).** When the report of a stopped `agent`
+  call is not in the session as the call's result, the next prompt carries a copy of it.
+  In 0.1.3 that copy was the unmasked report, sent to the model and written to the
+  session file, after a `tool_result` hook that raises or that writes exactly the cut
+  marker, after a second Esc while a `tool_result` or `message_end` hook runs, when
+  writing a masked result failed, and when the conversation was moved off a masked
+  result in the tree. Now the copy is what the `tool_result` and `message_end` hooks
+  left of the report, and when that is not known it says only that an agent ran and was
+  stopped, with none of its text, and the model is not told what the agent did. With no
+  such hook the copy is the whole report as before, with one exception: when an embedder
+  cancels `prompt()` itself, or a second Esc ends the turn's last event before aelix has
+  read the result, and the report is then not in the session, it is that notice too
+  (`tests/agents_ext/test_masked_report_copy_839.py`, and a real model with a hook that
+  raises). A `message_end` hook that raises, and a `tool_result` hook registered with
+  `error_mode="continue"`, still leave the text as it was, and an embedder's harness
+  with no session still queues the whole report.
 
 ## [0.1.3] - 2026-12-16
 
