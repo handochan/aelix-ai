@@ -26,6 +26,7 @@ from typing import Any
 
 from aelix_coding_agent.cli import session_archive
 from aelix_coding_agent.cli.session_archive import Place, SessionMoveError
+from aelix_coding_agent.cli.session_lookup import AmbiguousSessionId, find_by_id
 
 #: Same value and meaning as ``status._EXIT_USAGE``: the user got it wrong and
 #: nothing was done.
@@ -182,15 +183,13 @@ def _resolve(token: str, found: list[Any], root: Path) -> Path:
     candidate = Path(token).expanduser()
     if candidate.suffix == ".jsonl" and candidate.exists():
         return candidate
-    matches = [m for m in found if m.id == token] or [m for m in found if m.id.startswith(token)]
-    if not matches:
+    try:
+        match = find_by_id(token, found)
+    except AmbiguousSessionId as exc:
+        raise SessionMoveError(str(exc)) from None
+    if match is None:
         raise SessionMoveError(f"no session {token!r} here")
-    if len(matches) > 1:
-        ids = ", ".join(m.id for m in matches[:5])
-        raise SessionMoveError(
-            f"{token!r} names {len(matches)} sessions: {ids}; give more of the id"
-        )
-    return Path(matches[0].path)
+    return Path(match.path)
 
 
 # === the verbs ================================================================

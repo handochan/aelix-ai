@@ -493,16 +493,18 @@ async def _resolve_session_metadata(
     fs: LocalFileSystem,
     arg: str,
     cwd: str,
+    unreadable: list[str] | None = None,
 ) -> JsonlSessionMetadata | None:
     """Resolve a ``--session`` / ``--fork`` argument to session metadata.
 
-    Pi parity: ``resolveSessionPath`` (``main.ts``) — a value that looks
-    like a file path (contains a path separator or ends in ``.jsonl``) is
-    loaded directly via :func:`load_jsonl_session_metadata`; otherwise it
-    is treated as a session-id prefix and matched against the cwd-local
-    sessions first, then globally across projects. Returns :data:`None`
-    when an id prefix matches nothing (path-like inputs raise
-    :class:`SessionError` for a bad/missing file).
+    A value that looks like a file path (contains a path separator or ends in
+    ``.jsonl``) is loaded directly via :func:`load_jsonl_session_metadata`, as in
+    pi's ``resolveSessionPath`` (``main.ts``); otherwise it is an id
+    (``session_lookup``, #956): the exact one in this directory, then anywhere,
+    then the start of one, here, then anywhere. Returns :data:`None` when it
+    names nothing; one that names several, like a bad or missing file, raises
+    :class:`SessionError`. What cannot be read in another folder is passed over and its
+    path added to ``unreadable``, which the refusal counts (``session_lookup.no_session``).
 
     The classification uses ONLY structural cues (Pi's exact heuristic) —
     no on-disk existence check — so a separator-free session-id that
@@ -513,12 +515,13 @@ async def _resolve_session_metadata(
     looks_like_path = "/" in arg or "\\" in arg or arg.endswith(".jsonl")
     if looks_like_path:
         return await load_jsonl_session_metadata(fs, arg)
-    # Session-id prefix: cwd-local first (Pi searches local before global).
-    for opts in (JsonlSessionListOptions(cwd=cwd), JsonlSessionListOptions()):
-        for meta in await repo.list(opts):
-            if meta.id == arg or meta.id.startswith(arg):
-                return meta
-    return None
+    from aelix_coding_agent.cli.session_lookup import find_by_id, find_exact_id
+
+    here = await repo.list(JsonlSessionListOptions(cwd=cwd))
+    if (found := find_exact_id(arg, here)) is not None:
+        return found  # without reading every other folder's headers
+    anywhere = await repo.list_readable(unreadable)
+    return find_by_id(arg, here, anywhere)
 
 
 async def _build_session(
@@ -540,22 +543,19 @@ async def _build_session(
     startup diagnostic.
     """
 
+    from aelix_coding_agent.cli.session_lookup import no_session
+
     if parsed.no_session:
         return Session(MemorySessionStorage())
     if parsed.session is not None:
-        meta = await _resolve_session_metadata(repo, fs, parsed.session, cwd)
+        meta = await _resolve_session_metadata(repo, fs, parsed.session, cwd, unreadable := [])
         if meta is None:
-            raise SessionError(
-                "not_found",
-                f"No session matching --session {parsed.session!r}",
-            )
+            raise no_session("--session", parsed.session, unreadable)
         return await _warn_if_delegated_child(await repo.open(meta, cwd_override=cwd), meta.path)
     if parsed.fork is not None:
-        meta = await _resolve_session_metadata(repo, fs, parsed.fork, cwd)
+        meta = await _resolve_session_metadata(repo, fs, parsed.fork, cwd, unreadable := [])
         if meta is None:
-            raise SessionError(
-                "not_found", f"No session matching --fork {parsed.fork!r}"
-            )
+            raise no_session("--fork", parsed.fork, unreadable)
         return await _warn_if_delegated_child(await repo.fork_from(meta, cwd), meta.path)
     return await repo.create(JsonlSessionCreateOptions(cwd=cwd))
 
@@ -1191,11 +1191,11 @@ async def _resume_session_startup(
     """
 
     if parsed.resume_id is not None:
-        meta = await _resolve_session_metadata(repo, fs, parsed.resume_id, cwd)
+        meta = await _resolve_session_metadata(repo, fs, parsed.resume_id, cwd, unreadable := [])
         if meta is None:
-            raise SessionError(
-                "not_found", f"No session matching --resume {parsed.resume_id!r}"
-            )
+            from aelix_coding_agent.cli.session_lookup import no_session
+
+            raise no_session("--resume", parsed.resume_id, unreadable)
         return await repo.open(meta, cwd_override=cwd)
 
     # #754: only sessions ``--continue`` would open, and before the menu cuts
