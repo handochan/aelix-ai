@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -71,7 +72,7 @@ class RpcChild:
         self._tasks: list[asyncio.Task[None]] = []
 
     @classmethod
-    async def start(cls, tmp_path: Path) -> RpcChild:
+    async def start(cls, tmp_path: Path, *args: str) -> RpcChild:
         proc = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",
@@ -82,6 +83,7 @@ class RpcChild:
             # ambient extension set: a failure here should be a protocol
             # failure, not a slow network round trip.
             "--no-extensions",
+            *args,
             cwd=str(tmp_path),
             env=_child_env(tmp_path),
             stdin=asyncio.subprocess.PIPE,
@@ -159,6 +161,19 @@ class RpcChild:
                 f"stderr:\n{self.stderr()}"
             )
 
+    async def event(self, wanted: Callable[[dict[str, Any]], bool], after: int) -> dict[str, Any]:
+        """The first event past the first ``after`` that ``wanted`` takes."""
+
+        async def _wait() -> dict[str, Any]:
+            while True:
+                for event in self.events[after:]:
+                    if wanted(event):
+                        return event
+                self._arrived.clear()
+                await self._arrived.wait()
+
+        return await asyncio.wait_for(_wait(), _BOOT_TIMEOUT_S)
+
     def stderr(self) -> str:
         return bytes(self._stderr).decode("utf-8", "replace")
 
@@ -168,7 +183,7 @@ async def test_rpc_child_boots_and_serves_a_command_sequence(tmp_path: Path) -> 
 
     Phase 1 is the regression guard for the ``cli/entry.py`` fix: before it, the
     child died during boot with ``RuntimeError: repo and fs must not be supplied
-    when runtime_host is explicit`` (``rpc/rpc_mode.py:2312-2315``) and this first
+    when runtime_host is explicit`` (``rpc/rpc_mode.py:2329-2332``) and this first
     request never got an answer.
     """
 

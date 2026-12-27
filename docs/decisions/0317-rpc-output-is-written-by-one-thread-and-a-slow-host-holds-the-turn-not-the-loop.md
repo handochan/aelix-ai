@@ -1,6 +1,7 @@
 # 0317. RPC output is written by one thread, and a host that stops reading holds the turn, not the loop
 
-Status: Accepted (2026-11-22, #852).
+Status: Accepted (2026-11-22, #852). Noted 2026-12-27 (#865): `aelix_input` is one more synchronous
+producer under Decision 2; see the note of that date.
 Date: 2026-11-22
 Issue: [#852](https://github.com/handochan/aelix-ai/issues/852) (a host that stops reading stdout
 stalls the native's whole event loop). Refs #612, #57.
@@ -328,3 +329,8 @@ the oldest command's time and only its, the parse at an EOF or a failed read, th
 of them survived the first version of these tests and are held by cases added for them (a wake
 by more input taking a command out, a timeout clearing every command, a wait left behind at each
 read). The earlier rounds' mutants of lines this round did not change were not run again.
+
+## Note (2026-12-27, #865)
+
+`aelix_input` ([ADR-0331](0331-opted-in-rpc-input-observation.md)) is one more synchronous producer
+under Decision 2: its frames are enqueued regardless of the mark, in order with the agent events.

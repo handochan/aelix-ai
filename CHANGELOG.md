@@ -27,6 +27,19 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
   `message_end` ones; a blocked call and an unknown tool have their refusal in it. The
   field is optional and last, so existing handlers are unchanged, and pi's event has it
   too (`tests/harness/test_tool_end_hook_result_839.py`).
+- **An RPC host can follow each input from the queue to the session file (#865, ADR-0331).** The new
+  control method `inputs/observe {"enabled": true}` makes `aelix --mode rpc` send `aelix_input`
+  frames: when an input is queued, when a turn takes it in (with the text the model got, up to 1 MiB,
+  before the answer that depends on it), and how it ended: committed with its stored entry, withdrawn
+  by a cancel, or not stored. An abort gives these outcomes whether or not the answer had begun; the
+  host drops an answer that never got its `message_end`. Two inputs with the same text have different
+  IDs, and a steer that missed the last chance of a turn is reported in the prompt that runs it. It
+  is listed in `capabilities` where the session file is this process's own; a WebSocket host or a run
+  without a session does not have it. A host that does not turn it on gets the same output as before,
+  except that one name in `capabilities`. A session change ends the observation, one refused for its
+  own parameters too, and so does a cancel that lands while an answer is being stored; the host turns
+  it on again. The frames and what a consumer has to wait for are in
+  `docs/contracts/control-v1.md` §8.
 
 ### Fixed
 

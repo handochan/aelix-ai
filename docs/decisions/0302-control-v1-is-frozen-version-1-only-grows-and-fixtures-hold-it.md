@@ -13,6 +13,8 @@ Amended 2026-11-20 (#844): ordinary RPC text writes U+FFFD for lone surrogates.
 Amended 2026-11-20 (#856): non-finite `aelix_subagent` `tokens` and `cost` are written as JSON null.
 Noted 2026-12-27 (#855): a new text in `aelix_child`'s `reason` is a compatible correction (the lead's
 call); see the note of that date.
+Noted 2026-12-27 (#865, ADR-0331): the method `inputs/observe` and the event type `aelix_input` are added;
+see the note of that date.
 Date: 2026-11-18
 Issue: #623. Lands in one commit with #624 (ADR-0305). Lead's call: one lane and one PR,
 because #624's done-conditions include #623's contract tests and both change `rpc/control.py`.
@@ -849,3 +851,11 @@ did not finish, or null, so neither its type nor what it means changes (D3). It 
 (`docs/contracts/control-v1.md` §4) records no direct read of `data.reason`. The floor's `data` for
 `agents/run` does not list `result.reason`; the forwarded sample has it, as null. The floor, the
 fixtures and `docs/contracts/control-v1.md` are unchanged, and `tests/rpc/control_v1` passes.
+
+## Note (2026-12-27, #865)
+
+[ADR-0331](0331-opted-in-rpc-input-observation.md) adds the method `inputs/observe` and the event
+type `aelix_input` on a writer-owned CLI-RPC binding, each a fixture file of its own with
+`"since": "#865"`, and one `capabilities` case on a rig of its own. `--update` took the floor from
+34 methods and 4 events to 35 and 5; every entry of `b0e5f241`'s floor is in it unchanged, and the
+v1 digest is the same.
