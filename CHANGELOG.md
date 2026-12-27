@@ -20,6 +20,40 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A directory sees, continues and deletes only its own sessions (#957, ADR-0330).** A
+  session is saved in a folder named after its directory with `/`, `\` and `:` written as
+  `-`, so `/a/b-c` and `/a-b/c` share one. In 0.1.3 `aelix -c` in one could continue the
+  other's session, `/resume`, the `aelix -r` menu, `aelix sessions list` and `prune` showed
+  both, and `aelix sessions empty-trash` deleted both projects' trash for good. Each now
+  leaves out a session whose first line names the other directory; `list` and
+  `empty-trash` say how many, and whose. `prune` and `empty-trash` ask again just before
+  each session. The folder names are unchanged, and a session whose folder was moved or
+  renamed by hand is still listed where it is. A project renamed so that both names give
+  the same folder (`b-c` to `b/c`) no longer sees its earlier sessions there; `aelix -r <id>`
+  and `--session <path>` open them. On Windows the rule was tested by the shape of its
+  paths, not run by hand.
+- **`aelix -r <id>`, `--session <id>` and `--fork <id>` open the session the id names, or
+  none (#956, ADR-0330).** They took the newest session whose id was, or started with, what
+  was typed. Now the exact id is taken first, in this directory and then anywhere, then an
+  id that starts with it, here and then anywhere; when several match, aelix names them and
+  exits 1 before it opens or makes a session, as `aelix sessions` did. Copies of one session
+  file share its id and are named by path. `--session ""` opened the newest session; an
+  empty id now names none. A file or folder of another directory that cannot be read is
+  passed over; when an id names nothing, the message counts those aelix found.
+- **`aelix sessions` removes a lock file it leaves with no session in the archive or the
+  trash (#962, ADR-0330).** A refused `aelix sessions archive` or `remove` left an empty
+  `<name>.jsonl.lock` there, `restore` left one behind, and no command took them away. Now a
+  move removes its own, but not one that another process holds, and `empty-trash` removes
+  those already in this directory's trash folder, and the folder once nothing is left in it.
+  An empty folder stays in the archive. Lock files 0.1.3 left in the archive stay until a
+  session of that name goes through it again. This needs filelock 3.30.0 or later (the lock
+  file pins 4.3.0; the declared range starts at 3.12); with 3.12.0 to 3.20.3 the lock files
+  stay, because removing one there let two processes hold one session (measured).
+  `empty-trash` itself had removed a deleted session's lock file after letting go of it,
+  which let two hold it with every version measured.
+
 ## [0.1.3] - 2026-12-16
 
 Cut as the tag `v0.1.3` (distribution version `0.1.3`): on 2026-12-16 the owner

@@ -7,7 +7,8 @@ the moves themselves are ``cli/session_archive``'s.
 Built as ``aelix status`` is: dispatched before the agent's flag parser, its own
 hand-rolled arguments, ``-h``/``--help``, exit 2 for a usage error, diagnostics on
 stderr, and no import of the TUI. It acts on the sessions of the directory it runs
-in, as ``aelix -r`` lists them.
+in, as ``aelix -r`` lists them: those of another directory whose folder has the same
+name are left out, and ``list`` and ``empty-trash`` say so (#957, ADR-0330).
 
 Nothing is deleted unless asked: ``remove`` and ``prune --remove`` move sessions
 to the trash, and only ``empty-trash`` deletes, after a question (or ``--yes``).
@@ -203,7 +204,20 @@ async def _list(req: _Request, root: Path, cwd: str, out: Callable[[str], None])
         out(f"{_HEADINGS[place]} ({len(rows)}) in {folder}")
         for meta in rows:
             out(_row(meta, now))
+        if others := _others(root, place, cwd):
+            out(f"  Not listed: {others}")
     return 0
+
+
+def _others(root: Path, place: Place, cwd: str) -> str:
+    """How many sessions of other directories share ``cwd``'s folder, and whose; "" for none."""
+
+    found = session_archive.neighbours(root, place, cwd)
+    if not found:
+        return ""
+    names = [session_archive.shown_directory(name) for name in sorted(found)[:3]]
+    more = ", …" if len(found) > len(names) else ""
+    return f"{found.total()} session(s) of {', '.join(names)}{more} that share this folder."
 
 
 def _encoded(cwd: str) -> str:
@@ -292,7 +306,7 @@ async def _prune(req: _Request, root: Path, cwd: str, out: Callable[[str], None]
             out(f"Skipped, used since it was listed: {meta.path}")
             continue
         try:
-            moved = session_archive.move(Path(meta.path), req.prune_to, root=root)
+            moved = session_archive.move(Path(meta.path), req.prune_to, root=root, cwd=cwd)
         except SessionMoveError as exc:
             print(f"Error: {exc}", file=sys.stderr)
             failed += 1
@@ -302,10 +316,15 @@ async def _prune(req: _Request, root: Path, cwd: str, out: Callable[[str], None]
 
 
 async def _empty_trash(req: _Request, root: Path, cwd: str, out: Callable[[str], None]) -> int:
-    folder = _encoded(cwd)
-    files = session_archive.trash_contents(root, folder)
+    files = session_archive.trash_contents(root, cwd)
+    others = _others(root, "trash", cwd)
     if not files:
-        out(f"The trash is empty ({session_archive.place_dir(root, 'trash', folder)}).")
+        session_archive.empty_trash(root, cwd, [])  # writer locks left with no session (#962)
+        folder = session_archive.place_dir(root, "trash", _encoded(cwd))
+        if others:
+            out(f"No session of this directory is in the trash ({folder}). Not deleted: {others}")
+        else:
+            out(f"The trash is empty ({folder}).")
         return 0
     size = sum(p.stat().st_size for p in files if p.exists())
     go = _confirm(
@@ -321,8 +340,10 @@ async def _empty_trash(req: _Request, root: Path, cwd: str, out: Callable[[str],
         return 0
     # The files listed in the question, and no other: one trashed while it was
     # up was not shown, so it is not deleted.
-    result = session_archive.empty_trash(root, folder, files)
+    result = session_archive.empty_trash(root, cwd, files)
     out(f"Deleted {result.sessions} session(s), {_size(result.bytes)}.")
+    if others:
+        out(f"Not deleted: {others}")
     for path, why in result.left:
         print(f"Error: not deleted: {path}: {why}", file=sys.stderr)
     return 1 if result.left else 0

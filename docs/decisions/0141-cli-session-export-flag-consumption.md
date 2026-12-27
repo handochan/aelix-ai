@@ -1,6 +1,6 @@
 # 0141. CLI Session/Export Flag Consumption (--session-dir / --session / --fork / --export)
 
-Status: Accepted
+Status: Accepted. Amended 2026-12-27 (#956): an id is resolved exact first, and several matches are refused (ADR-0330 D2).
 Date: 2026-06-20
 Pi pin: `earendil-works/pi@734e08edf82ff315bc3d96472a6ebfa69a1d8016` (no advance)
 

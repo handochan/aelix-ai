@@ -12,6 +12,7 @@ from __future__ import annotations
 import ast
 import errno
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -242,30 +243,28 @@ async def test_empty_trash_deletes_the_trash_and_nothing_else(tmp_path: Path) ->
     trashed.with_suffix("").mkdir()
     (trashed.with_suffix("") / "child.jsonl").write_bytes(b"{}\n")
     size = trashed.stat().st_size
-    folder = Path(third).parent.name
 
-    listed = session_archive.trash_contents(root.resolve(), folder)
+    listed = session_archive.trash_contents(root.resolve(), cwd)
     assert listed == [trashed]
-    result = session_archive.empty_trash(root.resolve(), folder, listed)
+    result = session_archive.empty_trash(root.resolve(), cwd, listed)
 
     assert result == session_archive.Emptied(1, size)
     assert not trashed.exists() and not trashed.with_suffix("").exists()
     assert not Path(lock_path_for(str(trashed))).exists()  # its writer-lock sidecar went too
     assert archived.is_file() and Path(third).is_file()
-    assert session_archive.trash_contents(root.resolve(), folder) == []
-    assert session_archive.empty_trash(root.resolve(), folder, []) == session_archive.Emptied(0, 0)
+    assert session_archive.trash_contents(root.resolve(), cwd) == []
+    assert session_archive.empty_trash(root.resolve(), cwd, []) == session_archive.Emptied(0, 0)
 
 
 async def test_empty_trash_leaves_a_session_open_elsewhere(tmp_path: Path) -> None:
-    _repo, root, _cwd, old, new = await _setup(tmp_path)
+    _repo, root, cwd, old, new = await _setup(tmp_path)
     kept = session_archive.move(Path(old), "trash", root=root)
     gone = session_archive.move(Path(new), "trash", root=root)
     holder = SessionWriterLock(str(kept))
     assert holder.try_acquire()
-    folder = kept.parent.name
     try:
         result = session_archive.empty_trash(
-            root.resolve(), folder, session_archive.trash_contents(root.resolve(), folder)
+            root.resolve(), cwd, session_archive.trash_contents(root.resolve(), cwd)
         )
     finally:
         holder.release()
@@ -279,7 +278,7 @@ async def test_empty_trash_leaves_a_file_the_os_will_not_delete(
 ) -> None:
     """Windows refuses to delete a file another program holds open (simulated)."""
 
-    _repo, root, _cwd, old, new = await _setup(tmp_path)
+    _repo, root, cwd, old, new = await _setup(tmp_path)
     kept = session_archive.move(Path(old), "trash", root=root)
     gone = session_archive.move(Path(new), "trash", root=root)
     gone_size = gone.stat().st_size
@@ -290,10 +289,9 @@ async def test_empty_trash_leaves_a_file_the_os_will_not_delete(
             raise PermissionError(errno.EACCES, "The process cannot access the file")
         real_unlink(self, missing_ok=missing_ok)
 
-    folder = kept.parent.name
-    listed = session_archive.trash_contents(root.resolve(), folder)
+    listed = session_archive.trash_contents(root.resolve(), cwd)
     monkeypatch.setattr(Path, "unlink", refuse_kept)
-    result = session_archive.empty_trash(root.resolve(), folder, listed)
+    result = session_archive.empty_trash(root.resolve(), cwd, listed)
     monkeypatch.undo()
 
     assert result == session_archive.Emptied(
@@ -315,18 +313,30 @@ def _deleting_calls(tree: ast.AST) -> list[tuple[str, int]]:
 
 
 def test_only_empty_trash_deletes() -> None:
-    """Nothing is deleted automatically: every delete call of #952's code is in ``empty_trash``."""
+    """Nothing is deleted automatically: every delete call of #952's code is in ``empty_trash``.
 
+    The two others take no session (#962): a writer-lock sidecar, by its lock's own
+    path, and a folder that holds nothing but its list cache.
+    """
+
+    deletes = {}
     for relative in ("cli/session_archive.py", "cli/sessions_command.py", "tui/picker_actions.py"):
         tree = ast.parse((_PRODUCT / relative).read_text(encoding="utf-8"))
-        deleting_functions = {
-            node.name
+        deletes[relative] = {
+            node.name: sorted(name for name, _line in calls)
             for node in ast.walk(tree)
-            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and _deleting_calls(node)
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+            and (calls := _deleting_calls(node))
         }
-        assert deleting_functions <= {"empty_trash"}, (relative, deleting_functions)
-    tree = ast.parse((_PRODUCT / "cli/session_archive.py").read_text(encoding="utf-8"))
-    assert _deleting_calls(tree), "positive control: empty_trash's calls are found"
+    assert deletes == {
+        "cli/session_archive.py": {
+            "empty_trash": ["rmtree", "rmtree", "unlink"],
+            "_drop_sidecar": ["unlink"],
+            "_tidy_folder": ["rmdir", "unlink"],
+        },
+        "cli/sessions_command.py": {},
+        "tui/picker_actions.py": {},
+    }
 
 
 # === fix round 1 ==============================================================
@@ -529,7 +539,7 @@ async def test_a_split_move_says_where_each_part_is(
 async def test_empty_trash_never_enters_a_trash_folder_that_is_a_link(tmp_path: Path) -> None:
     """FAILS on 94906c35: the files behind the link were listed and deleted."""
 
-    _repo, root, _cwd, _old, new = await _setup(tmp_path)
+    _repo, root, cwd, _old, new = await _setup(tmp_path)
     folder = Path(new).parent.name
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
@@ -538,9 +548,9 @@ async def test_empty_trash_never_enters_a_trash_folder_that_is_a_link(tmp_path: 
     (root / ".trash").mkdir()
     _link_or_skip(root / ".trash" / folder, elsewhere)
 
-    assert session_archive.trash_contents(root.resolve(), folder) == []
+    assert session_archive.trash_contents(root.resolve(), cwd) == []
     through = root.resolve() / ".trash" / folder / precious.name
-    result = session_archive.empty_trash(root.resolve(), folder, [through])
+    result = session_archive.empty_trash(root.resolve(), cwd, [through])
     assert result.sessions == 0 and [p for p, _why in result.left] == [through]
     assert precious.read_bytes() == b"precious\n"
 
@@ -550,7 +560,7 @@ async def test_empty_trash_names_a_delegated_agents_folder_it_could_not_remove(
 ) -> None:
     """FAILS on 94906c35: ``rmtree(..., ignore_errors=True)`` said nothing."""
 
-    _repo, root, _cwd, _old, new = await _setup(tmp_path)
+    _repo, root, cwd, _old, new = await _setup(tmp_path)
     trashed = session_archive.move(Path(new), "trash", root=root)
     children = trashed.with_suffix("")
     children.mkdir()
@@ -566,9 +576,8 @@ async def test_empty_trash_names_a_delegated_agents_folder_it_could_not_remove(
             handlers["onerror"](os.unlink, str(children / "child.jsonl"), (PermissionError, why, None))
 
     monkeypatch.setattr(session_archive.shutil, "rmtree", refusing_rmtree)
-    folder = trashed.parent.name
     result = session_archive.empty_trash(
-        root.resolve(), folder, session_archive.trash_contents(root.resolve(), folder)
+        root.resolve(), cwd, session_archive.trash_contents(root.resolve(), cwd)
     )
     assert result.sessions == 1 and not trashed.exists()
     assert len(result.left) == 1 and result.left[0][0] == children
@@ -576,17 +585,16 @@ async def test_empty_trash_names_a_delegated_agents_folder_it_could_not_remove(
 
 
 async def test_empty_trash_leaves_a_session_whose_delegated_agent_is_open(tmp_path: Path) -> None:
-    _repo, root, _cwd, _old, new = await _setup(tmp_path)
+    _repo, root, cwd, _old, new = await _setup(tmp_path)
     trashed = session_archive.move(Path(new), "trash", root=root)
     child = trashed.with_suffix("") / "child.jsonl"
     child.parent.mkdir()
     child.write_bytes(b"{}\n")
     holder = SessionWriterLock(str(child))
     assert holder.try_acquire()
-    folder = trashed.parent.name
     try:
         result = session_archive.empty_trash(
-            root.resolve(), folder, session_archive.trash_contents(root.resolve(), folder)
+            root.resolve(), cwd, session_archive.trash_contents(root.resolve(), cwd)
         )
     finally:
         holder.release()
@@ -618,7 +626,7 @@ async def test_empty_trash_lets_go_of_every_lock_it_took(
             self.spy_held = False
             super().release()
 
-    _repo, root, _cwd, _old, new = await _setup(tmp_path)
+    _repo, root, cwd, _old, new = await _setup(tmp_path)
     trashed = session_archive.move(Path(new), "trash", root=root)
     child = trashed.with_suffix("") / "child.jsonl"
     child.parent.mkdir()
@@ -626,11 +634,10 @@ async def test_empty_trash_lets_go_of_every_lock_it_took(
     holder = SessionWriterLock(str(child))
     if agent_open:
         assert holder.try_acquire()
-    folder = trashed.parent.name
     monkeypatch.setattr(session_archive, "SessionWriterLock", _Spy)
     try:
         result = session_archive.empty_trash(
-            root.resolve(), folder, session_archive.trash_contents(root.resolve(), folder)
+            root.resolve(), cwd, session_archive.trash_contents(root.resolve(), cwd)
         )
     finally:
         monkeypatch.undo()
@@ -657,19 +664,39 @@ async def test_a_delegated_agents_folder_that_is_a_link_moves_as_a_link(tmp_path
     assert (elsewhere / "child.jsonl").is_file()  # what the link points at is not moved
 
 
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="POSIX permissions")
+async def test_an_agents_folder_that_is_a_link_nobody_may_follow_moves_as_a_link(
+    tmp_path: Path,
+) -> None:
+    """FAILS on b20e9a46, as on 0.1.3, with Python 3.11 to 3.13: ``PermissionError`` left the
+    move. What the link points at is never looked into, so it is not asked for."""
+
+    _repo, root, _cwd, _old, new = await _setup(tmp_path)
+    locked = tmp_path / "locked"
+    (locked / "agents").mkdir(parents=True)
+    children = Path(new).with_suffix("")
+    _link_or_skip(children, locked / "agents")
+    locked.chmod(0)
+    try:
+        moved = session_archive.move(Path(new), "archive", root=root)
+    finally:
+        locked.chmod(0o700)
+    assert moved.is_file() and moved.with_suffix("").is_symlink()
+    assert not os.path.lexists(children) and not Path(new).exists()
+
+
 async def test_empty_trash_leaves_a_session_whose_agents_folder_is_a_link(tmp_path: Path) -> None:
     """Kills ar1-13: the file is not deleted when its folder resolves outside the trash."""
 
-    _repo, root, _cwd, _old, new = await _setup(tmp_path)
+    _repo, root, cwd, _old, new = await _setup(tmp_path)
     trashed = session_archive.move(Path(new), "trash", root=root)
     elsewhere = tmp_path / "agents-elsewhere"
     elsewhere.mkdir()
     (elsewhere / "child.jsonl").write_bytes(b"precious\n")
     _link_or_skip(trashed.with_suffix(""), elsewhere)
-    folder = trashed.parent.name
 
     result = session_archive.empty_trash(
-        root.resolve(), folder, session_archive.trash_contents(root.resolve(), folder)
+        root.resolve(), cwd, session_archive.trash_contents(root.resolve(), cwd)
     )
 
     assert result.sessions == 0

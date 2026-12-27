@@ -12,8 +12,13 @@ archive, remove and restore sessions.
 ```
 
 One folder per working directory; one `.jsonl` file per session. A delegated
-agent's session sits in a folder named after its parent's file. Beside the
-sessions you may also see:
+agent's session sits in a folder named after its parent's file. Two directories
+can share a folder, because `/`, `\` and `:` are all written as `-`: `/a/b-c` and
+`/a-b/c` do. Each file's first line records the directory it belongs to, and `-c`,
+`-r`, `/resume` and `aelix sessions` in one directory leave out the other's
+([ADR-0330](https://github.com/handochan/aelix-ai/blob/main/docs/decisions/0330-a-directory-has-only-its-own-sessions-in-a-shared-folder-and-an-id-names-one-session-or-is-refused.md)).
+A session whose folder you moved or renamed by hand stays listed where it is now.
+Beside the sessions you may also see:
 
 - `<session>.jsonl.lock` — the writer lock on macOS and Linux (see
   [Two terminals on one session](getting-started.md#two-terminals-on-one-session)).
@@ -30,12 +35,25 @@ Archived sessions are in `~/.aelix/sessions/.archive/` and removed ones in
 | --- | --- |
 | `aelix -c` (`--continue`) | the most recently modified session of this directory that has a conversation |
 | `aelix -r` (`--resume`) | a numbered menu of this directory's sessions, newest used first |
-| `aelix -r <id>` | the session whose id is or starts with `<id>`, in this directory first, then in any |
+| `aelix -r <id>`, `aelix --session <id>` | the session that id names (below) |
 | `aelix --session <path>` | that file, wherever it is |
 | `/resume` in the TUI | a picker of this directory's sessions; type to filter |
 
 A session with no conversation (a launch you quit without a prompt, an unused
 `/new`) is not offered by `-c`, `-r` or `/resume`; `--session <path>` still opens it.
+
+`<id>` is a session's id or its first characters. aelix looks for the exact id in
+this directory, then in any other; then for one that starts with it here, then
+anywhere. Where several match it opens none, names them and exits 1:
+
+```
+Error: '1111' names 2 sessions: 1111bbbb-0000-4000-8000-000000000002, 1111aaaa-0000-4000-8000-000000000001; give more of the id
+```
+
+Copies of one session file have the same id, so they are named by path; open the one
+you mean with `--session <path>`. `--fork <id>` finds its session the same way. A file
+or folder of another directory that cannot be read is passed over; when the id names
+nothing, the message counts those aelix found.
 
 ## A long session opens on its last 100 messages
 
@@ -149,7 +167,8 @@ The same from the shell, for the sessions of the directory you run it in:
 | `aelix sessions prune --older-than 30 --archive` | archives the sessions last used more than 30 days ago (`--remove` moves them to the trash) |
 | `aelix sessions empty-trash` | deletes this directory's trash for good |
 
-`<id>` is a session id, its first characters, or a file's path. `prune` lists what
+`<id>` is a session id, its first characters (refused when several sessions here
+start with them), or a file's path. `prune` lists what
 it would move and asks; `--dry-run` only lists, and `--yes` does not ask.
 `empty-trash` asks too (`--yes` does not). Without a terminal to ask on, both stop
 unless given `--yes`. `--session-dir DIR` points them at another sessions root. The
@@ -159,7 +178,15 @@ command works without the `tui` extra installed.
 modification time, whichever is later, and checks each one again just before moving
 it: one used while it asked is skipped. `empty-trash` deletes the sessions its
 question counted and no other, never follows a link out of the trash, and names
-whatever it could not delete (exit 1).
+whatever it could not delete (exit 1). It also removes this trash folder once nothing
+is left in it, and, with the `filelock` package at 3.30.0 or later, the empty
+`.jsonl.lock` files there that no session is beside and no other aelix holds. With an
+older one, or on a disk that cannot lock files, those files can stay, and the folder with
+them.
+
+When another directory shares this one's folder, `list` ends with a line such as
+`Not listed: 2 session(s) of /a-b/c that share this folder.`, and `empty-trash`
+says how many it did not delete. Run the command in that directory to act on them.
 
 Nothing is deleted on its own: aelix has no retention period, and `empty-trash` is
 the only command that deletes a session.
