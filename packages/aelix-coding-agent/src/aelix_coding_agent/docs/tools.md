@@ -295,3 +295,9 @@ the result or separately admitted user copy by its native entry and sequence
 after writer settlement. The receipt qualifies when the reader can return
 that row on the entry's own path. The #800 carrier tests cover directed
 readback for both carriers.
+
+ADR-0331 adds `inputs/observe` on the same binding. After `{"enabled": true}` the
+host gets an `aelix_input` frame when an input is queued, when a turn takes it in,
+and when its place in the session file is settled, each with the same `inputId`.
+It is off until a host asks, and a session change turns it off. The frames are in
+[control-v1](https://github.com/handochan/aelix-ai/blob/main/docs/contracts/control-v1.md).
