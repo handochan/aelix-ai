@@ -106,6 +106,17 @@ and `[Unreleased]` links resolve once the `v0.1.0` tag is pushed.
   raises). A `message_end` hook that raises, and a `tool_result` hook registered with
   `error_mode="continue"`, still leave the text as it was, and an embedder's harness
   with no session still queues the whole report.
+- **CI: the lint + test legs' time limits follow ADR-0274's rule again (#964).**
+  The suite had outgrown #926's limits. Over the last 150 completed `ci.yml` runs
+  (2026-11-21 to 2026-12-27), the slowest green pytest step took 49.9 min on
+  Ubuntu and 61.2 min on Windows, against step limits of 50 and 75. Five Ubuntu
+  steps were killed on the 50-minute limit with no test failed or stuck, one of
+  them in PR #964's own first run; projected from its progress lines, the slowest
+  would have taken about 51.5 min on Ubuntu. The rule is the slowest of these x 1.3,
+  rounded up to 5 min: the pytest step limit is 70 min on Ubuntu and 80 min on
+  Windows. The job limit is 5 min more: the job limit is 75 min on Ubuntu and
+  85 min on Windows. `tests/test_ci_hang_guard_429.py` pins the new measurement
+  (ADR-0274's note of 2026-12-28). Making the suite faster is still #527.
 
 ## [0.1.3] - 2026-12-16
 

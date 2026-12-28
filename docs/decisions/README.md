@@ -837,14 +837,17 @@ advances permitted starting B 단계 per ADR-0034 update policy. — *핀은 끝
   of which carries `if: github.event_name == 'push'` itself (pi's manual run publishes; this
   one cannot). The smoke script's `::error::` line survives a Windows leg's cp1252 stdout.
 - [0274 — CI's test limits follow the measured green runs](0274-ci-test-limits-follow-the-measured-green-runs.md)
-  (Accepted, 2026-10-20; review round 2, 2026-10-21; #482). The `ci.yml` pytest step limit is the
+  (Accepted, 2026-10-20; review round 2, 2026-10-21; #482. Amended 2026-11-26, #926, and 2026-12-28,
+  PR #964: measured again, the limits below moved.) The `ci.yml` pytest step limit is the
   slowest step × 1.3, rounded up to 5 minutes, per OS, where the slowest step is the larger of the
   slowest green step and the projected time of a step the old limit killed while still green. Over
   129 runs the slowest green steps were 19.5 minutes (Ubuntu) and 40.0 (Windows); #429's 20 minutes
   capped the Ubuntu figure, and the step it killed (run 38610624957, no test failed or stuck)
-  projects to about 25.3 (23.8 to 26.1). So the step limits are 35 and 55, and the job limits 5
-  minutes more (40 and 60), above the 3.2 minutes the rest of a green job took, so a hang in pytest
-  names its step. One limit per OS: the Python versions differ by under 10%. The 240 s per-test and
+  projects to about 25.3 (23.8 to 26.1), which gave 35 and 55. #926 moved them to 50 and 75. Over the
+  150 runs before 2026-12-28 the slowest steps were about 51.5 minutes (Ubuntu, projected; 49.9 green)
+  and 61.2 (Windows), so the step limits are 70 and 80 now, and the job limits 5 minutes more (75 and
+  85), above the 1.8 minutes the rest of a green job took, so a hang in pytest names its step. One
+  limit per OS: the Python versions differ by less than the 30% margin. The 240 s per-test and
   180 s exit watchdogs are unchanged. The test pins the measurement, the rule and, per OS, the
   sentences in `ci.yml`, the diagnostics page and the CHANGELOG that state them; making the suite
   faster is a follow-up. Amends `docs/development/ci-hang-diagnostics.md` (#429's record).
