@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import errno
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -483,3 +484,30 @@ async def test_the_settled_cut_refuses_a_store_that_is_still_writing(
         assert cut() == {}
     storage._transcript_header_readable = False
     assert cut() == {second: (first, None), first: (None, None)}
+
+
+@dataclass(frozen=True)
+class _Subclass(AssistantMessage):
+    """A hook's answer of a class that derives from the loop's: the loop takes it."""
+
+
+@pytest.mark.parametrize(
+    ("sent", "left", "outcome"),
+    [
+        ("error", SimpleNamespace(role="assistant", content=[], stop_reason="stop"), "failed"),
+        ("stop", SimpleNamespace(role="assistant", content=[], stop_reason="error"), "complete"),
+        ("error", _Subclass(stop_reason="stop"), "complete"),
+    ],
+    ids=["own class says stop", "own class says error", "a subclass says stop"],
+)
+def test_a_reason_a_hooks_answer_carries_counts_only_when_the_loop_takes_it(
+    sent: Any, left: Any, outcome: str
+) -> None:
+    sink = _Sink()
+    sink.ledger.start("prompt")
+    original = AssistantMessage(stop_reason=sent)
+    sink.ledger.admit(original, left, None, notice=False, base_persistence=True)
+    sink.ledger.after_classic_event(SimpleNamespace(type="message_end", message=original))
+    sink.ledger.complete(False)
+    sink.ledger.release(settled=True)
+    assert [row["outcome"] for row in sink.of("prompt_settled")] == [outcome]
