@@ -76,7 +76,7 @@ def test_a_page_gives_its_own_address(page: str) -> None:
 
 @pytest.mark.parametrize("page", sorted(PAGES))
 def test_a_page_loads_nothing_from_another_host(page: str) -> None:
-    """The pages say that Aelix never phones home. They hold themselves to it."""
+    """The pages say that Aelix has no telemetry. They ask no other host for anything themselves."""
 
     loaded = re.findall(r'<(?:img|script|iframe)\b[^>]*\bsrc="([^"]+)"', PAGES[page])
     loaded += re.findall(r'\bsrcset="([^"]+)"', PAGES[page])
