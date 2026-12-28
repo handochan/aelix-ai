@@ -31,9 +31,9 @@ and a `pull_request` run.
 
 ## Time limits and hangs
 
-Every job is bounded (#429, ADR-0274). `lint + test` has a 40-minute job limit on
-Ubuntu and 60 on Windows, and the pytest step has 35 and 55
-(`docs/development/ci-hang-diagnostics.md` holds the measured basis). A test whose
+Every job is bounded (#429, ADR-0274). `lint + test` and its pytest step each have a
+limit per OS, which move when the suite outgrows them
+(`docs/development/ci-hang-diagnostics.md` holds them and the measured basis). A test whose
 setup, call or teardown takes 240 s dumps every thread's stack and ends the process. A
 180 s watchdog after pytest finishes catches a hang at interpreter exit.
 

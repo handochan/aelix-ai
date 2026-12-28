@@ -8,7 +8,8 @@ paragraph are corrected); narrowed finish (2026-10-21: the range of slowest
 steps that gives 35 and the slow-runner figure are corrected, and Windows'
 smaller room for a slow runner is recorded under "Known limits"); measured
 again (2026-11-26, #926: the same rule over newer runs gives 50/55 on Ubuntu
-and 75/80 on Windows, "Re-measurement" below)
+and 75/80 on Windows, "Re-measurement" below; 2026-12-28, PR #964: 70/75 on
+Ubuntu and 80/85 on Windows, the second "Re-measurement")
 Date: 2026-10-20
 Issue: #482 (this change), #429 (the limits it replaces)
 Amends: `docs/development/ci-hang-diagnostics.md`, #429's record of the limits.
@@ -281,6 +282,78 @@ attempt counted once). The runs were created from 2026-11-19 23:39 to
   step lost a leg because #926 added about 2.5 minutes of tests (its three new
   test files, 154 s serially on macOS); the Windows leg's 54.0 on main shows
   the limits would have had to move without it.
+
+## Re-measurement (2026-12-28, PR #964)
+
+Decision 5's trigger had fired on Ubuntu: 26 green steps were past 42.5
+minutes, and five steps ended on the 50-minute limit, four in the PR of 0.1.3
+and one in PR #964's first run. Measured with #926's scripts over the last 150
+completed `ci.yml` runs, created from 2026-11-21 01:04 to 2026-12-27 23:52 UTC;
+147 of them reached the test jobs.
+
+| leg | n | median | p90 | max |
+|---|---|---|---|---|
+| ubuntu, all | 530 | 30.0 | 39.8 | **49.9** |
+| ubuntu py3.11 / 3.12 / 3.13 / 3.14 | 135 / 130 / 134 / 131 | 30.9 / 30.1 / 29.7 / 30.0 | 39.5 / 40.3 / 38.5 / 41.5 | 49.8 / 48.6 / 49.8 / 49.9 |
+| windows, all | 487 | 44.9 | 49.9 | **61.2** |
+| windows py3.11 / 3.12 / 3.13 / 3.14 | 119 / 123 / 124 / 121 | 48.0 / 46.9 / 44.1 / 43.8 | 50.5 / 50.5 / 46.5 / 47.3 | 61.2 / 54.9 / 50.5 / 54.0 |
+
+- **The slowest green steps.** Ubuntu 49.87 minutes is run 49170727763 (push,
+  py3.14), 0.13 under its limit. Windows 61.18 is run 50387327124 (a pull
+  request from a fork, py3.11); the next one is 54.90.
+- **Ubuntu got slower at once.** Its median was 28.9 minutes over the runs of
+  2026-11-21 to 11-30 (424 steps) and 39.8 from 2026-12-01 on (106 steps);
+  Windows went from 44.6 to 46.8. What did it was not looked into here (#527).
+- **The five steps that ended on the 50 minutes** hold no `F` or `E` in their
+  progress lines, and the longest gap between two lines was 169 to 197 s, under
+  the 240 s watchdog. In three of them the warnings summary was already out.
+  Aligned line by line with a pass of the same leg, on the same commit where
+  there is one, they project to:
+
+  | run | leg | killed at line | multiplicative | additive |
+  |---|---|---|---|---|
+  | 49688780788.1 | py3.11 | 457 of 468 | **51.52** (51.47) | 50.97 (51.19) |
+  | 49679015228.1 | py3.14 | 467 of 468 | 50.78 | 50.57 |
+  | 52190836598.1 | py3.12 | 475 of 475 | 50.58 | 50.46 |
+  | 49679015228.1 | py3.12 | 468 of 468 | 50.33 to 50.39 | 50.24 to 50.26 |
+  | 49679001574.1 | py3.12 | 468 of 468 | 50.20 to 50.26 | 50.11 to 50.13 |
+
+  The first row is against the same job's second attempt, and in brackets
+  against the other run of that commit. The last two have no pass of their own
+  commit (`84543b8b`) on that leg; they are against both passes of `6ce91531`,
+  which changes one test file. The figures are to the end of the step, which is
+  what a limit and a green maximum measure. #482 and #926 projected to pytest's
+  last line, and these passes ended 11 to 17 s after theirs: to that line the
+  five are 49.9 to 51.3, the lowest under the 50 minutes it was killed at.
+  #926's own killed step (run 45803495364, at 35 minutes) is among the 150 runs
+  too, and in the section above.
+- **Windows.** No green step ended on a limit. The eight Windows jobs of `68cad84b`
+  (2026-12-02, #942's branch) ended on the 80-minute job limit, and the API holds
+  no time for their steps: a 1 MiB test value had become a test id, those tests
+  had failed on it, and the runner stood still at each report line that held it.
+  They do not count.
+- **The rule, unchanged.** Ubuntu: the larger of 49.9 and 51.5 is 51.5, and
+  51.5 × 1.3 = 67.0 → **70**. 70 holds from 50.01 to 53.84, so any step still
+  running at 50 minutes gives at least 70; the slowest green step alone would give
+  65, and the highest ratio carried to the end, 56.5, 75. Windows: 61.2 × 1.3 =
+  79.6 → **80**, which holds from 57.70 to 61.53, so one step 0.4 minutes slower
+  would give 85. The rest of a green job took at most 1.0 minute on Ubuntu and 1.8
+  on Windows, so the job limit stays the step's + 5: **75 and 85**. The Python
+  versions differ by at most 1.3 minutes on Ubuntu and 10.7 on Windows at the
+  maximum (3% and 21%), inside the 30% margin.
+- **What moved with it.** The same places as #926's, and two that still gave
+  #482's limits as current: this ADR's row in the index, and the landing skill's
+  CI page, which points to the diagnostics page now. Decision 5's thresholds are
+  59.5 minutes on Ubuntu and 68 on Windows. A hang that the watchdogs miss costs
+  at most 75 or 85 minutes of runner time, and 5 more when the runner itself
+  stands still: the eight jobs above took 85.0 under a limit of 80.
+- **Not this change.** A runner can take 1.3 times as long as another one for the
+  same commit, so the limit follows the slow ones. Making the suite faster is
+  still #527, and showing a step that is past 85% of its limit is #528.
+
+Kit: `.omc/specs/batch-2026-12-27/integration/ci/measure/` (`fetch.py`,
+`analyse.py` with `summary.txt`, `killed2.py` with `killed2.txt`; `killed.py` is the
+same to pytest's last line).
 
 ## Evidence
 
