@@ -1,4 +1,4 @@
-"""The homepage must render on the reader's ground, and both grounds must be legible.
+"""Every page must render on the reader's ground, and both grounds must be legible.
 
 WHY THIS FILE EXISTS. ``site/`` is published straight to GitHub Pages with no
 build step, and nothing in this repository reads its stylesheet. That is how
@@ -8,7 +8,9 @@ second palette doubles the surface for exactly that mistake, and the light half
 is the half nobody looks at -- a maintainer on a dark laptop can break it and
 see nothing.
 
-WHAT IT MEASURES.
+WHAT IT MEASURES. The homepage and the Studio page below it take every colour from one
+stylesheet, ``site/style.css``, and a test holds every page to that. So points 1 to 5
+measure that sheet, once for all pages.
 
 1. Every custom property has a declared role, and the light block re-points
    exactly the roles it is meant to -- each one actually changing value.
@@ -30,8 +32,8 @@ WHAT IT MEASURES.
    rule sets, since a leak is far likelier to be written inside the light block
    than outside it.
 6. The inline lockup matches the canonical brand vectors, checked against the
-   bytes of ``lockup-dark.svg`` and ``lockup-light.svg`` themselves, so the page
-   cannot drift from BRAND.md.
+   bytes of ``lockup-dark.svg`` and ``lockup-light.svg`` themselves, so no page
+   can drift from BRAND.md.
 7. The install block still has the shape its copy buttons need, the Windows
    caveat still sits outside the card rather than inside a command row, and the
    command each button hands to the clipboard is the one the READMEs document. A
@@ -54,7 +56,14 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PAGE = REPO_ROOT / "site" / "index.html"
+SITE = REPO_ROOT / "site"
+#: Every page that is published, by its path in ``site/``.
+PAGES = {
+    path.relative_to(SITE).as_posix(): path.read_text(encoding="utf-8")
+    for path in sorted(SITE.rglob("*.html"))
+}
+#: The one stylesheet they share.
+SHEET = SITE / "style.css"
 BRAND = REPO_ROOT / "docs" / "assets" / "brand"
 #: Every place the same two install commands are written down. The homepage is
 #: published to Pages and these are read on GitHub, so nothing but a test puts
@@ -125,17 +134,10 @@ def contrast(fore: str, back: str) -> float:
 # --------------------------------------------------------------------------
 
 _COMMENT = re.compile(r"/\*.*?\*/", re.S)
-_STYLE = re.compile(r"<style>(.*?)</style>", re.S)
 _LIGHT_AT = re.compile(r"@media\s*\(\s*prefers-color-scheme:\s*light\s*\)\s*\{", re.I)
 _VAR = re.compile(r"var\(\s*(--[\w-]+)\s*(?:,([^()]*))?\)")
 #: A literal colour: hex, or any of the functional notations.
 _LITERAL = re.compile(r"#[0-9A-Fa-f]{3,8}\b|\brgba?\(|\bhsla?\(|\bcolor-mix\(")
-
-
-def _stylesheet(html: str) -> str:
-    found = _STYLE.search(html)
-    assert found, "site/index.html has no <style> block"
-    return _COMMENT.sub("", found.group(1))
 
 
 def segments(css: str) -> list[tuple[str, bool]]:
@@ -163,7 +165,10 @@ def _rules(css: str) -> list[tuple[str, str]]:
             continue
         selector, body = chunk.split("{", 1)
         selector = " ".join(selector.split())
-        if selector and not selector.startswith("@"):
+        if selector.startswith("@media"):
+            # A width query wraps ordinary rules; this chunk ends inside its first one.
+            out.extend(_rules(body))
+        elif selector and not selector.startswith("@"):
             out.append((selector, body))
     return out
 
@@ -222,8 +227,8 @@ def _resolve(value: str, tokens: dict[str, str], depth: int = 0) -> str:
     return " ".join(current.split())
 
 
-HTML = PAGE.read_text(encoding="utf-8")
-CSS = _stylesheet(HTML)
+HTML = PAGES["index.html"]
+CSS = _COMMENT.sub("", SHEET.read_text(encoding="utf-8"))
 
 DARK_RAW = token_map(CSS, include_light=False)
 LIGHT_RAW = token_map(CSS, include_light=True)
@@ -320,6 +325,22 @@ def _light_root_names() -> set[str]:
 
 
 # --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("page", sorted(PAGES))
+def test_every_page_takes_its_colours_from_the_one_stylesheet(page: str) -> None:
+    """The tables below measure ``style.css`` and nothing else. A ``<style>`` block, a
+    ``style=`` attribute or a second sheet on a page would paint something no test here
+    has read."""
+
+    html = PAGES[page]
+    sheets = re.findall(r'<link rel="stylesheet" href="([^"]+)">', html)
+    assert [(SITE / page).parent.joinpath(href).resolve() for href in sheets] == [SHEET], (
+        f"{page} links {sheets}, not style.css alone"
+    )
+    assert html.count("stylesheet") == 1, f"{page} links a stylesheet in a form this test cannot read"
+    assert "<style" not in html, f"{page} has a <style> block of its own"
+    assert not re.search(r"\sstyle\s*=\s*[\"']", html), f"{page} has a style= attribute"
 
 
 def test_every_token_is_classified() -> None:
@@ -425,12 +446,12 @@ def test_every_colour_lives_in_a_token() -> None:
     )
 
 
-def test_the_literal_detector_can_see_a_literal() -> None:
-    """Positive control."""
+@pytest.mark.parametrize("rule", [".sub { max-width: 62ch;", ".split, .split.phone, .files .for, .parts {"])
+def test_the_literal_detector_can_see_a_literal(rule: str) -> None:
+    """Positive control, in an ordinary rule and in the first rule of a width query,
+    which an earlier version skipped together with its ``@media`` line."""
 
-    doctored = CSS.replace(
-        ".sub { max-width: 62ch;", ".sub { color: #C6D6DC; max-width: 62ch;", 1
-    )
+    doctored = CSS.replace(rule, rule.replace("{", "{ color: #C6D6DC;"), 1)
     assert doctored != CSS, "the control could not doctor the stylesheet"
     assert _literals_outside_root(doctored), "the detector cannot see a hardcoded colour"
 
@@ -632,15 +653,35 @@ def test_the_inline_lockup_matches_the_canonical_vector(scheme: str, vector: str
     assert fills[".lockup .pixel"].upper() == _svg_fill(path, "pixel")
 
 
+#: What a lockup draws, apart from the two fills that the stylesheet sets.
+_DRAWING = re.compile(
+    r'\b(viewBox|transform|d|fill-rule|x1|y1|x2|y2|offset|stop-color)="([^"]+)"'
+)
+
+
+@pytest.mark.parametrize("page", sorted(PAGES))
+def test_every_page_draws_the_canonical_lockup(page: str) -> None:
+    """Each page carries its own copy of the drawing, because CSS cannot reach into a
+    linked file. A copy that lost a path would still pass the fills above."""
+
+    lockups = re.findall(r'<svg class="lockup".*?</svg>', PAGES[page], re.S)
+    assert len(lockups) == 1, f"{page} has {len(lockups)} lockups"
+    canonical = (BRAND / "lockup-dark.svg").read_text(encoding="utf-8")
+    assert _DRAWING.findall(lockups[0]) == _DRAWING.findall(canonical)
+    assert set(re.findall(r'\bfill="([^"]+)"', lockups[0])) == {"#0E7490", "url(#strand)"}
+    assert (lockups[0].count('class="word"'), lockups[0].count('class="pixel"')) == (1, 1)
+
+
+@pytest.mark.parametrize("page", sorted(PAGES))
 @pytest.mark.parametrize("scheme", sorted(SCHEMES))
-def test_the_browser_chrome_colour_matches_the_page(scheme: str) -> None:
+def test_the_browser_chrome_colour_matches_the_page(scheme: str, page: str) -> None:
     """``theme-color`` paints the mobile address bar. One value for both schemes
     puts a dark bar above a light page."""
 
     found = re.findall(
         r'<meta name="theme-color" content="(#[0-9A-Fa-f]{6})" '
         r'media="\(prefers-color-scheme: (\w+)\)">',
-        HTML,
+        PAGES[page],
     )
     by_scheme = {name: colour for colour, name in found}
     assert set(by_scheme) == {"dark", "light"}, f"theme-color metas found: {found}"

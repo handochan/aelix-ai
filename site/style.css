@@ -1,0 +1,320 @@
+/* ---- Brand constants (docs/assets/brand/BRAND.md) -------------------
+   These six never change with the theme; they ARE the identity ramp,
+   inherited from the product's ANSI startup banner. Everything below is
+   a ROLE that maps onto them per ground. */
+:root {
+  --glow: #22D3EE;
+  --current: #06B6D4;
+  --deep: #0E7490;
+  --ink: #0B1220;
+  --ground: #0B0F14;
+  --paper: #F6FAFB;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* ---- Roles: dark ground (the default) -------------------------------
+   Measured on the dark ground: body 12.86:1, headings 18.29:1, muted
+   6.25:1, accent 10.63:1; on the elevated surface 12.16:1 and 5.91:1;
+   paper-on-fill 5.10:1, ink-on-fill-hover 10.36:1 — all clear AA.
+   Role names are shared with the marketplace so the two properties can
+   be read side by side. */
+:root {
+  --bg: var(--ground);
+  --bg-elev: #10161E;
+  --fg: #C6D6DC;
+  --fg-strong: var(--paper);
+  --fg-muted: #7E97A1;
+  --border: #1E2A34;
+  --accent: var(--glow);
+  --accent-hover: var(--current);
+  /* underline under a .more link: rgba(glow) composites to 2.97:1 on the card */
+  --accent-soft: rgba(34, 211, 238, .45);
+  /* The primary button is the ONE element that is identical in both
+     themes: the deep fill carries paper text on either ground (5.10:1),
+     and the ground behind it is what changes. Only the hover step is
+     theme-dependent — dark steps UP to glow, light steps DOWN. */
+  --btn-bg: var(--deep);
+  --btn-fg: var(--paper);
+  --btn-bg-hover: var(--glow);
+  --btn-fg-hover: var(--ink);
+}
+
+/* The terminal card is DARK-LOCKED in both themes. It is a picture of a
+   terminal running the real ANSI banner; re-tinting it for a light page
+   would show something Aelix never prints. Its own tokens, so the theme
+   roles cannot reach inside it.
+
+   This block sits ABOVE the light @media on purpose. A media query carries
+   no specificity, so a :root placed BELOW it would win for a light reader
+   and quietly undo the light palette -- keeping every :root that is not the
+   light block above it is what makes "the light block wins" true rather
+   than merely intended. */
+:root {
+  --term-bg: #05080C;
+  --term-line: #1E2A34;
+  --term-dot: #22303A;
+  --term-dim: #7E97A1;
+  /* the banner's own ANSI ramp, as the terminal prints it */
+  --term-a1: #c8ffff;
+  --term-a2: #64f2fe;
+  --term-a3: #00dcf0;
+  --term-a4: #00b4d8;
+  --term-a5: #0082c8;
+  --term-a6: #005faf;
+}
+
+/* ---- Roles: light ground --------------------------------------------
+   Not a second design — the same roles re-pointed, each value solved to
+   the dark side's measured ratio so neither ground is the poor relation.
+   Measured on the light ground: body 12.88:1, headings 17.82:1, muted
+   6.23:1, accent 5.10:1; on the elevated surface 13.53:1, 6.55:1 and
+   5.36:1 — all clear AA.
+
+   The accent is the brand DEEP, not the glow: glow measures 1.72:1 on
+   paper and 1.81:1 on white, so the colour that carries the dark theme
+   is unreadable here. BRAND.md says the same thing about the lockups
+   and it is why there is a lockup-light.svg. */
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: var(--paper);
+    --bg-elev: #FFFFFF;
+    --fg: #22303A;
+    --fg-strong: var(--ink);
+    --fg-muted: #4F6068;
+    --border: #D1DEE4;
+    --accent: var(--deep);
+    --accent-hover: var(--deep);
+    --accent-soft: rgba(14, 116, 144, .70);
+    /* deep, 8% darker: the light hover step. Paper on it is 7.82:1 and
+       the band reads 7.82:1 against the page. */
+    --btn-bg-hover: #0A566B;
+    --btn-fg-hover: var(--paper);
+  }
+}
+
+* { box-sizing: border-box; }
+html { color-scheme: light dark; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg);
+  font: 16px/1.65 system-ui, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+}
+/* The gutter only: `padding: 0 24px` also set the top and bottom, and beat the
+   space that `section` asks for, so a heading touched the cards above it. */
+.wrap { max-width: 1060px; margin: 0 auto; padding-inline: 24px; }
+
+/* `padding-block`, not `padding`. The shorthand here is more specific than
+   .wrap's, so `96px 0` silently zeroed the 24px side gutter for everything in
+   the hero -- 1060px of content against the 1012px the sections below get,
+   and flush to both screen edges on a phone. Centred text hid it; the install
+   card, which has an edge, did not. Restating `24px` here would fix today and
+   re-break the day .wrap changes, so this longhand cannot touch the sides at
+   all and .wrap stays the one place the gutter is written.
+
+   `.lockup` moves off `88vw` for the same reason: 88vw was solved against a
+   hero with no padding, and 0.88vw exceeds the new content box below 400px --
+   +1.2px at 390 (where this was first checked, hence invisible), +9.6px at
+   320. `100%` is the content box by definition. */
+header.hero { padding-block: 96px 72px; text-align: center; }
+.lockup { width: min(620px, 100%); height: auto; margin: 0 auto 40px; display: block;
+  animation: rise .9s ease-out both; }
+/* A page below the homepage: the same hero, smaller, and its lockup leads back. */
+.hero.small { padding-block: 48px 28px; }
+.hero.small .lockup { width: 168px; margin-bottom: 32px; animation: none; }
+.hero.small .home { display: inline-block; }
+.hero.small .sub { text-wrap: balance; }
+/* The mark (deep frame + gradient strand) is theme-neutral by construction
+   and is byte-identical in lockup-dark.svg and lockup-light.svg. Only the
+   word and the cursor pixel differ between the two, so only those two are
+   driven from CSS — this is the sanctioned lockup swap, not a recolour. */
+.lockup .word { fill: var(--paper); }
+.lockup .pixel { fill: var(--glow); }
+@media (prefers-color-scheme: light) {
+  .lockup .word { fill: var(--ink); }
+  .lockup .pixel { fill: var(--current); }
+}
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+h1 {
+  font-family: var(--mono); color: var(--fg-strong);
+  font-size: clamp(22px, 3.6vw, 34px); line-height: 1.3; letter-spacing: -0.02em;
+  margin: 0 0 14px; text-wrap: balance;
+}
+.sub { max-width: 62ch; margin: 0 auto 36px; color: var(--fg); font-size: 17px; }
+.sub b { color: var(--fg-strong); font-weight: 600; }
+.tag {
+  display: inline-block; vertical-align: middle; margin-left: 6px; padding: 0 9px;
+  font: 600 12px/20px var(--mono); letter-spacing: 0; text-transform: none; color: var(--accent);
+  border: 1px solid var(--accent-hover); border-radius: 999px;
+}
+
+/* The install block: two commands, one card, one row each. They used to be
+   two `inline-flex` boxes that shrank to their own text, so the 84-character
+   POSIX line and the 119-character Windows line drew two boxes of visibly
+   different width, ragged inside a centred hero. A block-level card makes
+   that width structural instead of a coincidence of content length, and its
+   edges land on the same grid as the section cards further down.
+
+   Each command sits on a row of its OWN, under its platform label, because a
+   copy button beside it would take the horizontal room the Windows line
+   needs: at 12px that line measures 860px plus a 29px prefix (measured in
+   Chrome at 1440x1000, SF Mono) against 970px of usable card width -- 81px
+   of slack for a mono face wider than 0.6em. Narrower than that and `.cmd`
+   scrolls rather than wraps, which is the case the copy button is for: a
+   clipped line is still a line the reader never has to retype. */
+.installs {
+  text-align: left; background: var(--bg-elev);
+  border: 1px solid var(--border); border-radius: 12px;
+}
+.install { padding: 15px 20px 17px; }
+.install + .install { border-top: 1px solid var(--border); }
+.install .head { display: flex; align-items: center; gap: 12px; margin-bottom: 7px; }
+.os {
+  font-family: var(--mono); font-size: 11px; letter-spacing: .16em;
+  text-transform: uppercase; color: var(--fg-muted);
+}
+/* `tabindex="0"` in the markup, and the ring that makes it visible. Below
+   ~979px the Windows line is clipped, and Chrome is the only engine that
+   makes a childless scroll container focusable on its own -- without this a
+   keyboard reader on Safari or Firefox cannot scroll the line to read it, and
+   with script off there is no copy button to redeem that. */
+.cmd {
+  display: block; overflow-x: auto; white-space: pre; padding-bottom: 2px;
+  font-family: var(--mono); font-size: 12px; line-height: 1.6; color: var(--fg-strong);
+}
+.cmd:focus-visible { outline: 2px solid var(--accent-hover); outline-offset: 3px; }
+.cmd .p { color: var(--accent); user-select: none; }
+/* The caveat lives OUTSIDE the card. Inside it -- under the command, at the
+   `PS>` prompt's own indent and carrying a mono version string -- it read as
+   one more line of the thing to run. Out here there is nothing to mistake it
+   for: the card holds commands and the buttons that copy them, and nothing
+   else. Its own class, not `.note`, because `.feat .more .note` is a
+   different element and a bare `.note` rule would resize it.
+
+   Centred, with the rest of the hero: out of the box it belongs to the page
+   rather than to the card, so it joins the hero's rhythm instead of the
+   card's left edge. Its subject is back in the sentence, because out here it
+   no longer sits in the Windows row to say which platform it means. */
+.install-note {
+  margin: 12px 0 0; text-align: center; font-size: 12.5px; color: var(--fg-muted);
+}
+.install-note code { font-family: var(--mono); }
+/* The copy button borrows the secondary `.btn`'s border and its accent hover
+   step, so the two read as one family. `min-width` is sized for the longest
+   label it ever carries -- "Copied" and "Failed", six tracked characters at
+   11px -- because without it the header row twitches on every copy. */
+.copy {
+  margin-left: auto; min-width: 76px; cursor: pointer;
+  font-family: var(--mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase;
+  padding: 5px 11px; border-radius: 6px; background: none;
+  border: 1px solid var(--border); color: var(--fg-muted);
+}
+.copy[hidden] { display: none; }
+/* The result is announced from here, not from the button. A control that is
+   its own live region announces its own revert 1.6s later with no user
+   action, and its accessible name would change out from under a voice-control
+   user mid-command -- so the button's name is pinned to "Copy" and this
+   carries what happened. */
+.copy-status {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  border: 0; overflow: hidden; white-space: nowrap; clip-path: inset(50%);
+}
+.copy:hover { border-color: var(--accent-hover); color: var(--fg-strong); }
+.copy:focus-visible { outline: 2px solid var(--accent-hover); outline-offset: 2px; }
+/* Never colour alone -- the label itself becomes "Copied". */
+.copy[data-state="done"] { border-color: var(--accent); color: var(--accent); }
+.btns { margin-top: 26px; display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
+.btn {
+  font-family: var(--mono); font-size: 14px; letter-spacing: .04em; text-decoration: none;
+  padding: 11px 22px; border-radius: 8px; border: 1px solid var(--border); color: var(--fg);
+}
+.btn.primary { background: var(--btn-bg); border-color: var(--btn-bg); color: var(--btn-fg); }
+.btn:hover { border-color: var(--accent-hover); color: var(--fg-strong); }
+.btn.primary:hover { background: var(--btn-bg-hover); border-color: var(--btn-bg-hover); color: var(--btn-fg-hover); }
+
+section { padding-block: 36px; }
+h2 {
+  font-family: var(--mono); font-size: 13px; letter-spacing: .18em; text-transform: uppercase;
+  color: var(--fg-muted); border-bottom: 1px solid var(--border); padding-bottom: 10px; margin: 0 0 28px;
+}
+.feats { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
+.feat { background: var(--bg-elev); border: 1px solid var(--border); border-radius: 12px; padding: 24px 26px; }
+.feat h3 { margin: 0 0 10px; font-size: 17px; color: var(--fg-strong); }
+.feat p { margin: 0; font-size: 14.5px; color: var(--fg); }
+.feat ol, .feat ul { margin: 0; padding-left: 20px; font-size: 14.5px; }
+.feat li + li { margin-top: 8px; }
+.feat code, .parts code { font-family: var(--mono); font-size: 13px; color: var(--accent); }
+.feat .more { margin-top: 14px; font-size: 13.5px; }
+.feat .more .note { color: var(--fg-muted); }
+/* A link in running text. A persistent rule, not colour alone — the accent on the
+   note's dim grey is 1.70:1 on the dark ground and would be no better on the light one */
+section a:not(.btn) { color: var(--accent); text-decoration: none;
+  border-bottom: 1px solid var(--accent-soft); }
+section a:not(.btn):hover, section a:not(.btn):focus-visible { border-bottom-color: var(--accent); }
+
+/* Screenshots of the app. The frame is what separates one from the page: in both
+   schemes the app's own ground is close to ours. */
+.shot { margin: 0; }
+.shot img {
+  display: block; width: 100%; height: auto;
+  border: 1px solid var(--border); border-radius: 12px;
+}
+.shot figcaption { margin-top: 10px; font-size: 13px; color: var(--fg-muted); }
+
+/* Text beside a screenshot. */
+.split { display: grid; grid-template-columns: 5fr 8fr; gap: 40px; align-items: center; }
+.lead h3 { margin: 0 0 12px; font-size: 20px; line-height: 1.35; color: var(--fg-strong); }
+.lead p { margin: 0 0 12px; }
+.lead .btns { justify-content: flex-start; }
+.split.phone { grid-template-columns: 1fr 260px; gap: 28px; align-items: start; }
+
+/* The downloads: the install card's frame, one file per row. */
+.files {
+  list-style: none; margin: 0; padding: 0; background: var(--bg-elev);
+  border: 1px solid var(--border); border-radius: 12px;
+}
+.files li { display: flex; align-items: center; gap: 16px; padding: 12px 20px; }
+.files li + li { border-top: 1px solid var(--border); }
+.files .for { flex: 1; display: grid; grid-template-columns: 17em 1fr; align-items: baseline; }
+.files b { font-weight: 600; color: var(--fg-strong); }
+.files span { font-size: 14px; color: var(--fg-muted); }
+.files .btn { flex: none; font-size: 13px; padding: 7px 14px; }
+.after { margin: 18px 0 0; max-width: 76ch; }
+.after b { color: var(--fg-strong); }
+
+/* A term and what there is to know about it. */
+.parts { margin: 0; display: grid; grid-template-columns: 13em 1fr; font-size: 15px; }
+.parts dt, .parts dd { margin: 0; padding: 14px 0; border-top: 1px solid var(--border); }
+.parts dt { padding-right: 24px; font-weight: 600; color: var(--fg-strong); }
+.parts > :nth-child(-n + 2) { border-top: 0; padding-top: 0; }
+
+@media (max-width: 760px) {
+  .split, .split.phone, .files .for, .parts { grid-template-columns: 1fr; }
+  .split { gap: 28px; }
+  .split.phone .shot { width: 260px; margin-inline: auto; }
+  .files li { padding-inline: 16px; }
+  .parts dt { padding-bottom: 2px; }
+  .parts dd { border-top: 0; padding-top: 0; }
+}
+
+/* color-scheme too, not only the fills: it is what the UA paints this
+   scroll container's scrollbar with, and the page now says 'light dark'.
+   Without this the card gets a pale scrollbar across its near-black foot. */
+.term { background: var(--term-bg); border: 1px solid var(--term-line);
+  border-radius: 12px; overflow-x: auto; color-scheme: dark; }
+.term .bar { display: flex; gap: 7px; padding: 12px 16px; border-bottom: 1px solid var(--term-line); }
+.term .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--term-dot); }
+.term pre { margin: 0; padding: 24px 28px; font-family: var(--mono); font-size: 13px; line-height: 1.35; }
+.t1 { color: var(--term-a1); } .t2 { color: var(--term-a2); } .t3 { color: var(--term-a3); }
+.t4 { color: var(--term-a4); } .t5 { color: var(--term-a5); } .t6 { color: var(--term-a6); }
+.tt { color: var(--paper); font-weight: 700; } .td { color: var(--term-dim); } .tp { color: var(--glow); }
+
+footer { border-top: 1px solid var(--border); padding: 32px 0 56px; margin-top: 40px;
+  font-size: 13px; color: var(--fg-muted); }
+footer a { color: var(--fg-muted); text-decoration: underline; }
+footer a:hover { color: var(--accent); }
+.foot-nav { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0 0 18px;
+  padding-bottom: 18px; border-bottom: 1px solid var(--border); }
+.foot-nav a { color: var(--fg); text-decoration: none; font-family: var(--mono);
+  font-size: 12.5px; letter-spacing: .04em; }
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; }
+}

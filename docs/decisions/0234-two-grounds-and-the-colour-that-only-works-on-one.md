@@ -157,3 +157,19 @@ scrolled from the keyboard. The colour needed no change — the ring now lands o
 
 The homepage still has no global `:focus-visible` rule. Pre-existing, and the
 light ground neither creates nor worsens it.
+
+## Note (2026-12-28, #965): a second page, and one stylesheet for both
+
+The Studio page (`site/studio/index.html`) is the first page below the homepage. The
+stylesheet therefore moved out of `index.html` into `site/style.css`, and both pages link
+it: two inline copies would be two palettes to keep equal. The move alone changed nothing
+on screen (Chromium, both schemes, 1280 and 390 px wide: identical pictures).
+
+The gate reads that one sheet. So it now refuses a page that links another one or carries
+a `<style>` block or a `style=` attribute, and it checks the lockup and the two
+`theme-color` values on every page. It also had a gap that this page would have used: the
+first rule inside an `@media` block other than the light one was dropped together with its
+`@media` line, and a colour literal there passed.
+
+A screenshot of the app is a pair, one per scheme, chosen by `<picture>` like the
+marketplace's lockup above.
