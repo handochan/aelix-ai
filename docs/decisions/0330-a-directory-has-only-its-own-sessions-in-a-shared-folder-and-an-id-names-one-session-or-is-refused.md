@@ -255,6 +255,15 @@ Everything is in `.omc/specs/batch-2026-12-27/957/`.
   `test_resume_picker_actions_952.py`) on Python 3.11, 3.12 and 3.14 (macOS) and in a Linux
   container (3.12, a case-sensitive disk, filelock 4.0.1): 345 passed on each, but for three
   that the container skips because it runs as root.
+- The first CI run of the branch (`bea497e5`) failed two tests of
+  `test_find_most_recent_conversation_709.py`, on Python 3.14 only: `-c` read a header once
+  to see that the file is a session and again to see whose it is, and there a buffered read
+  takes up to 128 KiB. The first look now answers both questions. With one session, its own
+  and with a prompt of 300,000 characters, `find_most_recent` takes 312,635 bytes from the
+  file on Python 3.12 and 439,611 on 3.14, as on `b0e5f241`; on `bea497e5` 316,731 and
+  570,683 (`ci-r1/cost2.txt`: what the product's own `open` had read when it was closed, on a
+  disk with 4 KiB blocks). The look asks the disk about every neighbour session in the folder,
+  the ones older than the session it opens too.
 - Live, before and after (`live-base.txt`, `live-head.txt`): the two projects above with a
   real model (`-c` answered PELICAN after the change, in the first project's own file),
   `/resume` and `-r 1111` in a pty at 120x40, and `aelix sessions` list, prune and

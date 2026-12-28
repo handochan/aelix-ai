@@ -17,6 +17,7 @@ import json
 import os
 import unicodedata
 from pathlib import Path
+from typing import Any
 
 import pytest
 from aelix_agent_core.session import jsonl_repo
@@ -305,6 +306,10 @@ async def test_continue_takes_this_directorys_newest(
     assert read == [Path(first)]
     theirs = await repo.find_most_recent(two)
     assert theirs is not None and theirs.path == second
+    # On a disk that ignores letter case (macOS, Windows) /A-B/c is saved in this folder too.
+    await _session(repo, str(tmp_path / "A-B" / "c"), 1_700_000_200)
+    mine = await repo.find_most_recent(one)
+    assert mine is not None and mine.path == first
 
 
 async def test_continue_finds_nothing_when_only_a_neighbour_has_sessions(tmp_path: Path) -> None:
@@ -315,14 +320,21 @@ async def test_continue_finds_nothing_when_only_a_neighbour_has_sessions(tmp_pat
     assert await repo.find_most_recent(one) is None
 
 
-async def test_continue_survives_a_header_it_cannot_read_again(
+async def test_continue_reads_each_header_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    repo, one, _two, _first, second = await _twins(tmp_path)
+    """FAILS on bea497e5: whose a session is was asked of the file again after the first look
+    had read its header, up to another 128 KiB from the disk on Python 3.14."""
 
-    def gone(path: object) -> str | None:
-        raise PermissionError(path)
+    repo, _one, two, first, second = await _twins(tmp_path)
+    opened: list[tuple[str, str]] = []
 
-    monkeypatch.setattr(jsonl_repo, "session_file_cwd", gone)
-    found = await repo.find_most_recent(one)
-    assert found is not None and found.path == second  # unreadable is not a neighbour's
+    def spy(file: Any, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+        opened.append((str(file), mode))
+        return open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(jsonl_repo, "open", spy, raising=False)
+    found = await repo.find_most_recent(two)
+    assert found is not None and found.path == second
+    # Both headers, then the conversation of the newest.
+    assert sorted(opened) == sorted([(first, "rb"), (second, "rb"), (second, "r")])

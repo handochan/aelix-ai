@@ -191,17 +191,12 @@ def session_file_cwd(path: str | Path) -> str | None:
     whose it is.
     """
 
-    cwd = (_read_header(path) or {}).get("cwd")
+    return _header_cwd(_read_header(path))
+
+
+def _header_cwd(header: dict[str, Any] | None) -> str | None:
+    cwd = (header or {}).get("cwd")
     return cwd if isinstance(cwd, str) and cwd else None
-
-
-def _is_neighbour_file(path: str, cwd: str) -> bool:
-    """:func:`is_neighbour_session` of the file at ``path``; False when it cannot be read."""
-
-    try:
-        return is_neighbour_session(session_file_cwd(path), cwd, Path(path).parent)
-    except OSError:
-        return False
 
 
 def _is_no_regular_file(path: str) -> bool:
@@ -513,8 +508,8 @@ class JsonlSessionRepo:
         (the sniff above still reads the start of every candidate's header).
 
         #957: so is one of another directory that shares ``cwd``'s folder
-        (:func:`is_neighbour_session`), asked first, from its header line, so a
-        neighbour's newer conversations are not read.
+        (:func:`is_neighbour_session`). The sniff asks that of the header it
+        reads, so a neighbour's newer conversations are not read.
 
         Returns
         -------
@@ -546,7 +541,7 @@ class JsonlSessionRepo:
         for child in children:
             if child.kind == "directory" or not child.name.endswith(".jsonl"):
                 continue
-            if not self._is_valid_session_file(Path(child.path)):
+            if not self._is_valid_session_file(Path(child.path), cwd):
                 continue
             candidates.append((child.mtime_ms, child.path))
 
@@ -569,8 +564,6 @@ class JsonlSessionRepo:
         # #297 the sniff stopped at 512 bytes and the loader did not,
         # so the two disagreed on any header longer than that.
         for _, candidate_path in candidates:
-            if _is_neighbour_file(candidate_path, cwd):
-                continue
             if not self._has_conversation(Path(candidate_path)):
                 continue
             try:
@@ -582,12 +575,14 @@ class JsonlSessionRepo:
         return None
 
     @staticmethod
-    def _is_valid_session_file(path: Path) -> bool:
+    def _is_valid_session_file(path: Path, cwd: str | None = None) -> bool:
         """Pi parity: ``isValidSessionFile`` (``session-manager.ts:464-478``).
 
         Reads the file's **whole first line** — capped at
         :data:`_HEADER_LINE_MAX_BYTES` (64 KiB) — parses it as JSON, and
         validates ``type == "session"`` AND ``id`` is a non-empty string.
+        With a ``cwd``, a session of another directory that shares its folder
+        is refused too (:func:`is_neighbour_session`, #957).
         Any exception returns :data:`False`.
 
         #297: this used to read a fixed ``f.read(512)`` and take what came
@@ -619,6 +614,7 @@ class JsonlSessionRepo:
                 and header.get("type") == "session"
                 and isinstance(header.get("id"), str)
                 and bool(header["id"])
+                and (cwd is None or not is_neighbour_session(_header_cwd(header), cwd, path.parent))
             )
         except Exception:
             return False
