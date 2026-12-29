@@ -823,3 +823,15 @@ A later pre-release takes its own version's suffix (`0.2.0b1` /
 `v0.2.0`) and follows the **Cutting a release** flow above. `0.1.0` was planned
 as `0.1.0b3` and cut as a final release instead (2026-11-25); no `0.1.0b3`
 exists.
+
+## The Aelix Studio page
+
+`site/studio/index.html` offers the installers of one Aelix Studio release. A change under
+`site/` is published as soon as it reaches `main`, so the page follows that release:
+
+1. On a branch, move the version on the page and in `tests/site/test_site_pages.py`. Compare
+   what the page says with the release notes and the guides in `handochan/aelix-studio`.
+2. Once the Studio release is public, run
+   `uv run --frozen python scripts/check_site_links.py`. It asks every outside link, the
+   installers among them, and must end with `0 broken`.
+3. Merge. After the deploy, run it again with `--published`.
